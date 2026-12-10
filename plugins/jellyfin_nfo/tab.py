@@ -10,7 +10,7 @@ import tkinter as tk
 import traceback
 from pathlib import Path
 from tkinter import messagebox, ttk
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from av_scraper.plugin_api import PluginContext
 from av_scraper.widgets import Column, ConfigForm, SortableTreeview, Stopwatch
 
@@ -20,6 +20,19 @@ from .image_extractor import extract_covers_from_excel
 from .organizer import organize_movie_folder
 
 logger = logging.getLogger(__name__)
+
+
+def _format_progress(current: int, total: int) -> str:
+    """进度文案「n/total（p%）」，百分比保留两位小数。
+
+    与核心扫描页的「扫描中 n/m（x%）」同款风格：全角括号，跟 Stopwatch
+    追加的耗时半角括号区分开；total ≤ 0 时退化为只有 n/total——正常不会
+    发生，没有文件夹 / 任务就不会发进度事件。
+    """
+    if total > 0:
+        pct = current / total * 100
+        return f"{current}/{total}（{pct:.2f}%）"
+    return f"{current}/{total}"
 
 
 class JellyfinNfoPlugin:
@@ -326,10 +339,9 @@ class JellyfinNfoPlugin:
             total = len(folders)
 
             # 定义一个内部处理函数
-            def process_one(idx, folder):
+            def process_one(folder):
                 code = folder.name.strip()
-                self._queue.put(("nfo_progress", (idx, total)))
-                
+
                 if code not in movie_data:
                     self._queue.put(("log", f"跳过 {code}：未在 Excel 中找到"))
                     self._queue.put(("row", {
@@ -345,7 +357,7 @@ class JellyfinNfoPlugin:
                     video_exts=core_video_exts,
                     cover_cache=cover_cache,
                 )
-                
+
                 status_text = result["message"] or "完成"
                 if not result["video_count"]:
                     tag = "warn"
@@ -363,22 +375,20 @@ class JellyfinNfoPlugin:
                     "tag": tag,
                 }))
                 return "processed"
-            
+
             # 启动线程池，8 个线程通常就足够跑满 SSD 了，如果是机械硬盘建议 4 个
             with ThreadPoolExecutor(max_workers=8) as executor:
-                # 提交所有任务
-                futures = [
-                    executor.submit(process_one, i, f) 
-                    for i, f in enumerate(folders, start=1)
-                ]
-                # 等待所有任务完成，并统计结果
-                for future in futures:
+                futures = [executor.submit(process_one, f) for f in folders]
+                # as_completed 恰好按完成顺序产出 → 进度计数天然单调递增。
+                # （以前是任务开始时发 idx，8 线程同时抢任务，数字会乱序跳。）
+                for i, future in enumerate(as_completed(futures), start=1):
                     res = future.result()
                     if res == "processed":
                         processed += 1
                     elif res == "missing":
                         missing += 1
-            
+                    self._queue.put(("nfo_progress", (i, total)))
+
             self._queue.put(("nfo_done", (processed, missing, total)))
         except Exception as e:
             self._queue.put(("log", f"[错误] 生成失败: {e}"))
@@ -415,30 +425,32 @@ class JellyfinNfoPlugin:
     # 队列消费
     # ============================================================
     def _poll(self) -> None:
+        # 前缀节流：一轮 drain 可能处理几百条事件（文件夹快时每个约 2ms），
+        # 反正只有最后一条前缀可见——先记下来，drain 结束应用一次，省 Tk 调用。
+        pending_prefix = None
         try:
             while True:
                 kind, payload = self._queue.get_nowait()
                 if kind == "log":
                     self._append_log(payload)
                 elif kind == "row":
+                    # row 不再抢前缀：8 线程并发时没有唯一的"当前番号"，
+                    # 进度纯按完成计数显示（番号反正就在下面表格里逐行滚）
                     self._insert_row(payload)
-                    # 动态更新前缀，显示当前处理到了哪个番号
-                    if "code" in payload:
-                        self.stopwatch.set_prefix(f"生成 NFO 中：{payload['code']}")
-                # ---- 新增：处理提取图片的进度 ----
                 elif kind == "extract_progress":
                     current, total = payload
-                    self.stopwatch.set_prefix(f"提取图片中：{current}/{total}")
-                # ---- 新增：处理生成 NFO 的进度 ----
+                    pending_prefix = f"提取图片中：{_format_progress(current, total)}"
                 elif kind == "nfo_progress":
                     current, total = payload
-                    self.stopwatch.set_prefix(f"生成 NFO 中：{current}/{total}")
+                    pending_prefix = f"生成 NFO 中：{_format_progress(current, total)}"
                 elif kind == "extract_done":
                     self._finish_extract(payload)
                 elif kind == "nfo_done":
                     self._finish_nfo(payload)
         except queue.Empty:
             pass
+        if pending_prefix is not None:
+            self.stopwatch.set_prefix(pending_prefix)
         if self._root is not None:
             self._root.after(80, self._poll)
 

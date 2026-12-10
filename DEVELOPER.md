@@ -1172,7 +1172,7 @@ python test/gen_test_files.py --clean
 
 ### 单元测试
 
-当前 **246 个用例**全绿：
+当前 **250 个用例**全绿：
 
 ```bash
 python -m pytest -q                        # 全部
@@ -1184,6 +1184,7 @@ python -m pytest test/test_scraper.py -q   # 只跑番号提取
 - `test/test_config.py`：配置读写、旧字段迁移、非法选项回退，以及"程序改过配置要报告出来"
 - `test/test_gui_text.py`：预览重名提醒与失败日志的文案（纯字符串函数，不建窗口）
 - `test/test_config_form.py`：ConfigForm 的 section 分块 / row_group 分行 / 标签宽度计算（都是不碰 Tk 的静态方法，直接挂类上调用），含 JavDB、Jellyfin 两个真实配置类的布局集成断言
+- `test/test_jellyfin_progress.py`：Jellyfin 进度文案「n/total（p%）」的格式化（纯函数，不建窗口；百分比两位小数、全角括号）
 - `test/test_fileio.py`：临时文件写入、原子替换、错误分类、时间戳备选名
 - `test/test_save_guard.py`：占用处置状态机（重试 / 换名 / 另存为 / 关窗口），全部注入假弹窗
 - `test/test_plugin_poll.py`：插件轮询的顺序处理、重入拦截、异常后仍能继续

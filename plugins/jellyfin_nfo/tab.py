@@ -313,7 +313,9 @@ class JellyfinNfoPlugin:
                 for p in cover_dir.iterdir():
                     if p.is_file() and p.suffix.lower() in exts:
                         # 把文件名去扩展名作为 key，统一存小写方便匹配
-                        cover_cache[p.stem] = p
+                        # （查询侧同样 lower()，与 _find_cover 在 NTFS 上
+                        #   大小写不敏感的语义保持一致）
+                        cover_cache[p.stem.lower()] = p
                 log(f"已缓存 {len(cover_cache)} 张封面图")
 
             movie_root = Path(self._config.movie_root)

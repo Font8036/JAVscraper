@@ -151,7 +151,7 @@ JAVscraper/
     ├── plugin_loader.py            # 插件发现与加载
     ├── widgets/                    # 可复用 UI 组件
     │   ├── __init__.py
-    │   ├── config_form.py          # ConfigForm / calc_label_width
+    │   ├── config_form.py          # ConfigForm / _split_blocks（section 分块）
     │   ├── history_path.py         # HistoryPathInput
     │   ├── save_guard.py           # 保存失败（文件被占用）的三按钮处置窗
     │   ├── sortable_treeview.py    # SortableTreeview / Column（列宽记忆、多行复制）
@@ -456,7 +456,8 @@ class ScraperConfig:
 | `choices` | list | `kind="choice"` 时的选项 |
 | `big` | bool | `kind="list"` 时是否用高文本框 |
 | `hidden` | bool | 是否在配置页隐藏（如历史记录、嵌套 dataclass） |
-| `row_group` | str | 相邻且同名的字段排在同一行 |
+| `row_group` | str | 相邻且同名的字段排在同一行，不写则单独一行 |
+| `section` | str / None | 字段所属的分组框：不写 → 隐式继承上一个块；显式写（哪怕同名）→ 强制切断；`"Null"`（大小写不敏感）→ 无名框；`""` / `None` → 平铺。详见 [ConfigForm](#configform) |
 | `tooltip` | str | 悬停提示 |
 | `ext` | str | `kind="file"` / `"save"` 时的扩展名过滤与自动补全 |
 | `width` | int | 输入框宽度 |
@@ -539,24 +540,28 @@ def log_dir() -> Path: ...
 **接口**：
 
 ```python
-form = ConfigForm(parent, config_cls, instance=None, *, label_width=None)
-form.load_from(instance)      # 从实例填充控件
-new_cfg = form.collect(base=None)  # 从控件读值，返回新实例
-form.get_row_frame(field_name)     # 拿到某字段所在行，可往里追加控件
+form = ConfigForm(parent, config_cls, instance=None)
+form.load_from(instance)          # 从实例填充控件
+new_cfg = form.collect(base=None) # 从控件读值，返回新实例（hidden 字段从 base 保留）
+form.get_row_frame(field_name)    # 拿到某字段所在行，可往里追加控件
+form.get_widget(field_name)       # 拿到底层控件 / 变量（StringVar、Text 等）
+form.update_choices(field, list)  # 动态更新下拉框选项（扩展名分组联动用）
 ```
 
 **行为**：
 
 - 遍历 dataclass 字段，跳过 `hidden=True` 的；
+- **section 分块**（`_split_blocks`，纯函数、可单测）：不写 `section` 的字段隐式继承上一个块；显式写了就强制切断（哪怕与上一个同名，会切成两个框）；`"Null"`（大小写不敏感）→ 有框无标题；`""` / `None` → 平铺（直接渲染在父容器上）。核心配置页不用它——`config_window` 的页面自己套 LabelFrame、每个 dataclass 一个 ConfigForm；插件配置页靠它把单个 dataclass 分成几个框；
 - 按 `kind` 决定控件类型：`str/dir/file/save` → 输入框（`dir`/`file`/`save` 带「浏览…」）；`bool` → 勾选框；`choice` → 下拉框；`int` / `float` → Spinbox；`list` → Text；
-- `row_group` 相同的相邻字段排在一行（同一行只能含相同 kind，或 `bool` 一组）；
-- 每个字段左侧标签宽度由 `calc_label_width` 计算——**只按有独立左侧标签的字段计算**，跳过 `bool`（文字在按钮右侧）和 `list`（标签在顶部）以及 `row_group` 内的字段；
+- `row_group` 相同的**相邻**字段排在一行（同一行只能含相同 kind，或 `bool` 一组），不写则单独一行；
+- 每个块**独立**计算标签宽度（`_calc_label_width`）——只按块内有独立左侧标签的字段算，跳过 `bool`（文字在按钮右侧）、`list`（标签在顶部）和 `row_group` 内的字段，下限 6；CJK 字符按 1.8 个字符宽计；
 - `bool` 行有 2 字符缩进，短字段（`int` / `float` / `choice`）也有同样缩进，长条输入框贴左。
 
 **扩展点**：
 
 - 加新 kind：在 `_make_widget` 里加分支，并同步 `_read_widget` / `_write_widget`；
-- 加"字段提示行"这类非配置元素：用 `get_row_frame` 往对应行追加控件，或改外层容器。
+- 加"字段提示行"这类非配置元素：用 `get_row_frame` 往对应行追加控件，或改外层容器；
+- 分块规则的单测见 `test/test_config_form.py`（不建窗口，直接调静态方法）。
 
 ### SortableTreeview
 
@@ -1167,7 +1172,7 @@ python test/gen_test_files.py --clean
 
 ### 单元测试
 
-当前 **234 个用例**全绿：
+当前 **246 个用例**全绿：
 
 ```bash
 python -m pytest -q                        # 全部
@@ -1178,6 +1183,7 @@ python -m pytest test/test_scraper.py -q   # 只跑番号提取
 - `test/test_processor.py`：目标路径规划与三种冲突处理、"跟随视频命名"、移动执行的统计与进度回调（`progress` / `on_moved`）、移动记录的读写与撤回（含"撤回可重复执行"）
 - `test/test_config.py`：配置读写、旧字段迁移、非法选项回退，以及"程序改过配置要报告出来"
 - `test/test_gui_text.py`：预览重名提醒与失败日志的文案（纯字符串函数，不建窗口）
+- `test/test_config_form.py`：ConfigForm 的 section 分块 / row_group 分行 / 标签宽度计算（都是不碰 Tk 的静态方法，直接挂类上调用），含 JavDB、Jellyfin 两个真实配置类的布局集成断言
 - `test/test_fileio.py`：临时文件写入、原子替换、错误分类、时间戳备选名
 - `test/test_save_guard.py`：占用处置状态机（重试 / 换名 / 另存为 / 关窗口），全部注入假弹窗
 - `test/test_plugin_poll.py`：插件轮询的顺序处理、重入拦截、异常后仍能继续
@@ -1194,7 +1200,7 @@ python -m ruff check .                  # 核心 + 入口脚本（当前全绿�
 python -m ruff check plugins test       # 插件与测试：配置里默认排除，要显式指定
 ```
 
-- **`plugins/` 与 `test/` 默认不检查**（`[tool.ruff] exclude`）。这两个目录下还有约 100 条纯风格提示（`UP045` / `E701` 等），要不要纳入检查属于项目决策。
+- **`plugins/` 与 `test/` 默认不检查**（`[tool.ruff] exclude`）。这两个目录下还有约 100 条纯风格提示（`UP045` / `E701` 等），2026-11-21 已拍板**不纳入**，保持现状。
 - **`run_full.py` 豁免了 `E402` 与 `I001`**（`[tool.ruff.lint.per-file-ignores]`）。那个文件必须先把 `plugins/` 塞进 `sys.path` 再 import，import 又按插件分组排列（好让 PyInstaller 静态分析不漏），这两条是结构性的，不是随手写的。
 - **`UP045`（`Optional[X]` → `X | None`）在这些文件里是安全的**，因为每个文件都有 `from __future__ import annotations`：注解根本不会被求值。改注解时**别漏掉这个前提**，项目要求 Python 3.9，`X | None` 在运行期求值会直接 `TypeError`。
 - 注解变成"字符串"之后，写错名字的注解**不会**在 import 时报错，所以光靠 pytest 验证不够：改完跑一遍 `python test/import_smoke.py`（把 `av_scraper` 与 `plugins` 下所有模块 import 一遍，GUI 的几个模块平时没有测试直接 import）。

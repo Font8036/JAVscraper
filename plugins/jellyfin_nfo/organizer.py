@@ -51,8 +51,9 @@ def organize_movie_folder(
     # 2. 找封面 + 复制
     poster_filename = None
     if config.copy_cover and config.cover_source_dir:
-        # 优先从缓存找
-        cover_src = cover_cache.get(code) if cover_cache else _find_cover(config.cover_source_dir, code)
+        # 优先从缓存找（key 统一小写，见 tab.py 建缓存处）
+        cover_src = (cover_cache.get(code.lower()) if cover_cache
+                     else _find_cover(config.cover_source_dir, code))
 
         if cover_src:
             copied = _copy_covers(folder_path, videos, code, cover_src, config)

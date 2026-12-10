@@ -54,44 +54,8 @@ class ConfigForm(ttk.Frame):
         visible = [f for f in fields(self._config_cls)
                    if not f.metadata.get("hidden")]
 
-        # 用于区分“没写 section”和“写了空值”
-        _MISSING = object()
-        
-        # 存放划分好的块：[(块类型, 块名称, [字段...]), ...]
-        # 块类型: "flat"(平铺), "untitled"(无名框), "titled"(具名框)
-        blocks = []
-        current_type = "flat"
-        current_name = ""
-        current_fields = []
-
-        for f in visible:
-            sec_val = f.metadata.get("section", _MISSING)
-            
-            if sec_val is not _MISSING:
-                # 只要显式写了 section，不管跟上一个一不一样，都强制切断上一个块
-                if current_fields:
-                    blocks.append((current_type, current_name, current_fields))
-                    current_fields = []
-                
-                # 判断是什么类型的 section
-                if sec_val is None or sec_val == "":
-                    current_type = "flat"
-                    current_name = ""
-                elif isinstance(sec_val, str) and sec_val.lower() == "null":
-                    current_type = "untitled"
-                    current_name = ""
-                else:
-                    current_type = "titled"
-                    current_name = str(sec_val)
-            
-            current_fields.append(f)
-
-        # 收尾：把最后一块加上
-        if current_fields:
-            blocks.append((current_type, current_name, current_fields))
-
-        # 开始渲染
-        for sec_type, sec_name, sec_fields in blocks:
+        # 按 section 切成块，逐块渲染：titled / untitled → LabelFrame，flat → self
+        for sec_type, sec_name, sec_fields in self._split_blocks(visible):
             if sec_type == "titled":
                 parent = ttk.LabelFrame(self, text=sec_name, padding=8)
                 parent.pack(fill="x", pady=6, padx=2)
@@ -108,6 +72,56 @@ class ConfigForm(ttk.Frame):
 
             for row_fields in self._group_row_fields(sec_fields):
                 self._render_row(parent, row_fields, label_width)
+
+    @staticmethod
+    def _split_blocks(visible_fields) -> list[tuple[str, str, list]]:
+        """按 ``section`` 元数据把字段列表切成渲染块。
+
+        返回 ``[(块类型, 块名称, [字段...]), ...]``，块类型三种：
+
+        - ``"flat"``     — 平铺（无框无标题），直接渲染在父容器上；
+        - ``"untitled"`` — 无名框（``section: "Null"``，大小写不敏感）；
+        - ``"titled"``   — 具名框（其他任意字符串）。
+
+        规则：
+
+        - 字段不写 ``section`` → 隐式继承上一个块；
+        - 显式写了 ``section``（不管与上一个是否同名）→ 强制切断上一个块；
+        - ``""`` / ``None`` → 平铺；``"Null"`` → 无名框。
+
+        不碰 Tk，可独立测试（见 ``test/test_config_form.py``）。
+        """
+        _MISSING = object()  # 区分“没写 section”和“写了空值”
+        blocks: list[tuple[str, str, list]] = []
+        current_type = "flat"
+        current_name = ""
+        current_fields: list = []
+
+        for f in visible_fields:
+            sec_val = f.metadata.get("section", _MISSING)
+
+            if sec_val is not _MISSING:
+                # 只要显式写了 section，不管跟上一个一不一样，都强制切断上一个块
+                if current_fields:
+                    blocks.append((current_type, current_name, current_fields))
+                    current_fields = []
+
+                if sec_val is None or sec_val == "":
+                    current_type = "flat"
+                    current_name = ""
+                elif isinstance(sec_val, str) and sec_val.lower() == "null":
+                    current_type = "untitled"
+                    current_name = ""
+                else:
+                    current_type = "titled"
+                    current_name = str(sec_val)
+
+            current_fields.append(f)
+
+        # 收尾：把最后一块加上
+        if current_fields:
+            blocks.append((current_type, current_name, current_fields))
+        return blocks
 
     @staticmethod
     def _calc_label_width(visible_fields) -> int:

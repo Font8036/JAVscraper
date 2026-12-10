@@ -262,7 +262,7 @@ class App(tk.Tk):
     def set_status(self, text: str) -> None:
         self.status_var.set(text)
 
-    # 供 ConfigTab 保存后调用，让其他页读取新配置
+    # 供配置窗口保存后调用，让其他页读取新配置
     def refresh_from_config(self) -> None:
         self.scan_tab.sync_from_config()
         self.move_tab.sync_from_config()

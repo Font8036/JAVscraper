@@ -240,7 +240,8 @@ def _build_input_dialog(
     frame.pack(fill="both", expand=True)
 
     ttk.Label(frame, text=prompt).pack(anchor="w")
-    entry = ttk.Entry(frame, width=30)
+    # Entry 的宽度单位是「平均字符宽」，不是像素；20 为用户拍板值。
+    entry = ttk.Entry(frame, width=20)
     entry.pack(fill="x", pady=(8, 0))
     if initialvalue:
         entry.insert(0, initialvalue)
@@ -254,8 +255,10 @@ def _build_input_dialog(
 
     btns = ttk.Frame(frame)
     btns.pack(fill="x", pady=(14, 0))
-    ttk.Button(btns, text="确定", width=6, command=on_ok).pack(side="right")
-    ttk.Button(btns, text="取消", width=6, command=win.destroy).pack(side="right", padx=(0, 8))
+    # 一左一右均分（与扩展名分组管理窗的按钮行同款）；确定在左、取消在右。
+    # fill="x" expand=True 下两按钮各占一半，width 参数已无意义，不再写。
+    ttk.Button(btns, text="确定", command=on_ok).pack(side="left", fill="x", expand=True, padx=(0, 5))
+    ttk.Button(btns, text="取消", command=win.destroy).pack(side="right", fill="x", expand=True, padx=(5, 0))
 
     # Return 绑在 entry 上而不是窗口上：若焦点在按钮上按回车，
     # 只触发按钮自身的激活，避免「按钮 + 窗口绑定」双路触发 on_ok。

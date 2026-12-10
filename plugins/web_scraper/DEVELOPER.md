@@ -816,7 +816,7 @@ def import_browser_cookies(raw) -> list[dict]: ...
 
 6. **打包**：`run_full.py` 加对应的 `import`，打包命令加 `--collect-submodules web_scraper`（已有）。
 
-**不用改**：`tab.py`、`app.py`、`plugin_loader.py`、`config_window.py`、`config_tab.py`。
+**不用改**：`tab.py`、`app.py`、`plugin_loader.py`、`config_window.py`。
 
 ### JavDB 抓取更多字段
 

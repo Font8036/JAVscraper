@@ -719,6 +719,8 @@ LabelWithTip(parent, "输出目录:", tip="...")  # 标签 + ?
 
 **窗口闪现（经典问题，全项目通用规则）**：新建 Toplevel 一律先 `withdraw()` 隐藏，布局与几何全部就绪后再 `deiconify()` 显示——否则窗口会先在默认位置闪一帧再跳到正确位置。主窗口、配置窗口、关于窗、save_guard 处置窗、扩展名分组管理窗都遵守这条；`gui/common.py` 的 `center_and_show`（update_idletasks → geometry → deiconify）就是标准实现，新写窗口直接用它或照这个套路。
 
+**第二条教训（2026-12-10，ask_string 弹窗实测）**：`transient()` / `grab_set()` 这类 Win32 层面的窗口操作也要在显示**之前**做完——deiconify 之后再设会触发原地重栈闪烁（用户看到弹窗抖两闪、位置大小都没变）。管理窗与 save_guard 都是这个路数：一切就绪，最后才 deiconify。
+
 ### 主窗口
 
 `gui/app.py` 的 `App`：

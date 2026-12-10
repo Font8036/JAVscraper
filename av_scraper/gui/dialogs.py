@@ -282,9 +282,12 @@ def ask_string(
     取消或关窗口时返回 ``None``。
     """
     win, entry, result = _build_input_dialog(parent, title, prompt, initialvalue)
-    center_and_show(win, parent)
+    # transient / grab 必须在显示**之前**设好：它们是 Win32 层面的窗口操作，
+    # deiconify 之后再设会触发原地重栈闪烁（用户实测弹窗抖两闪）。
+    # 管理窗与 save_guard 都是这个路数——一切就绪再 deiconify。
     win.transient(parent)
     win.grab_set()
+    center_and_show(win, parent)          # update_idletasks → geometry → deiconify
     entry.focus_set()
     if initialvalue:
         entry.selection_range(0, "end")   # 重命名场景：全选，直接敲字即替换

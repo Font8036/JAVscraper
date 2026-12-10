@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox, ttk
 from typing import Any, Optional
 
 from av_scraper import fileio
+from av_scraper.code_match import is_consistent
 from av_scraper.gui.common import center_and_show, set_window_icon
 from av_scraper.gui.config_window import ConfigPage
 from av_scraper.widgets import (
@@ -28,7 +29,6 @@ from ...shared.browser import BrowserSession
 from ...shared.notify import play_beep, show_toast
 from .config import JavdbSourceConfig
 from .fetch import load_targets, save_csv, scrape_javdb
-from .parse import is_matched
 from .report import build_excel
 
 
@@ -66,6 +66,7 @@ class JavdbSource:
         self._browser_session: Optional[BrowserSession] = None
         self._rows: list[FetchRow] = []
         self._row_by_idx: dict[int, FetchRow] = {}
+        self._extractor = None    # CodeExtractor；_fetch_worker 里建好，行状态匹配复用
 
     # ---------- 配置访问 ----------
     @property
@@ -470,6 +471,15 @@ class JavdbSource:
             target=self._fetch_worker, args=(targets,), daemon=True,
         ).start()
 
+    def _make_extractor(self):
+        """建番号提取器：优先用核心配置，失败退回默认配置。"""
+        from av_scraper.scraper import CodeExtractor
+        from av_scraper.config import ScraperConfig
+        try:
+            return CodeExtractor(self.ctx.app_config.scraper)
+        except Exception:
+            return CodeExtractor(ScraperConfig())
+
     def _fetch_worker(self, targets: list[str]) -> None:
         def log(msg: str) -> None:
             self._queue.put(("log", msg))
@@ -478,13 +488,8 @@ class JavdbSource:
             self._queue.put(("progress", (idx0, keyword, payload, status)))
 
         try:
-            # 创建提取器（或者复用 self 里的，如果有的话）
-            from av_scraper.scraper import CodeExtractor
-            from av_scraper.config import ScraperConfig
-            try:
-                extractor = CodeExtractor(self.ctx.app_config.scraper)
-            except Exception:
-                extractor = CodeExtractor(ScraperConfig())
+            extractor = self._make_extractor()
+            self._extractor = extractor    # _update_row 判行状态时复用同一个
 
             records = asyncio.run(scrape_javdb(
                 self._config, targets,
@@ -558,6 +563,7 @@ class JavdbSource:
                 temp,
                 self._config.cover_dir,
                 on_log=log,
+                extractor=self._make_extractor(),
             )
         except Exception as e:
             self._queue.put(("log", f"[错误] 生成 Excel 失败: {e}"))
@@ -615,7 +621,8 @@ class JavdbSource:
             fanhao = payload.get("fanhao", "") or ""
             row.fanhao = fanhao
             row.name = payload.get("name", "") or ""
-            row.status = "ok" if is_matched(keyword, fanhao) else "mismatch"
+            row.status = "ok" if is_consistent(
+                keyword, fanhao, self._extractor) else "mismatch"
         elif status.startswith("failed"):
             row.status = "failed"
             row.message = status[len("failed:"):].strip()

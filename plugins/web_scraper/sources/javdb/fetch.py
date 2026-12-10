@@ -21,9 +21,9 @@ from openpyxl import load_workbook
 from playwright.async_api import async_playwright
 
 from .config import JavdbSourceConfig
-# 找到 fetch.py 顶部的 import 区域，加上这些
+from av_scraper.code_match import is_consistent
 from av_scraper.scraper import CodeExtractor  # 用于类型注解
-from .parse import normalize_code, find_existing_cover, get_cover_stem
+from .parse import find_existing_cover, get_cover_stem
 
 logger = logging.getLogger(__name__)
 
@@ -231,7 +231,6 @@ async def _process_one(
 
     # ---- 提取结果并精准匹配 ----
     items = await page.query_selector_all(".movie-list .item")
-    target_norm = normalize_code(keyword)
     target_element = None
     target_cover_url = None
 
@@ -243,7 +242,8 @@ async def _process_one(
             
         if code_el:
             text = await code_el.inner_text()
-            if normalize_code(text.strip()) == target_norm:
+            # 三级判断（提取器 → 归一化 → 双向包含）：heydouga-4030-2090 与 4030-2090 算一致
+            if is_consistent(keyword, text.strip(), extractor):
                 target_element = await item.query_selector("a")
                 # 顺便拿到这个匹配项的封面，而不是第一个的
                 cover_img = await item.query_selector("img")

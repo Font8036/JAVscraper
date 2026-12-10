@@ -10,6 +10,8 @@ import re
 from typing import Optional
 from pathlib import Path
 
+from av_scraper.code_match import is_consistent
+
 def _is_blank(value) -> bool:
     if value is None:
         return True
@@ -116,66 +118,6 @@ def parse_row(row: dict) -> dict:
         "类别": extract_category(info_clean),
         "评论": extract_comments(comment_clean),
     }
-
-def normalize_code(code: str) -> str:
-    """把番号归一化后比较：去掉分隔符、大写、去掉 FC2 的 PPV。"""
-    if not code:
-        return ""
-    s = str(code).upper()
-    s = s.replace("FC2PPV", "FC2").replace("FC2-PPV", "FC2")
-    # 去掉 - 和 _
-    s = s.replace("-", "").replace("_", "")
-    return s
-
-
-def is_matched(target: str, scraped: str) -> bool:
-    """判断刮到的番号是否与目标番号一致。"""
-    return bool(target) and normalize_code(target) == normalize_code(scraped)
-
-def _check_contains(target: str, scraped: str) -> bool:
-    """包含与边界校验（当提取器失效时的兜底方案）"""
-    t = target.upper().replace("_", "-").replace(" ", "-")
-    s = scraped.upper().replace("_", "-").replace(" ", "-")
-    
-    idx = 0
-    while True:
-        idx = s.find(t, idx)
-        if idx == -1:
-            return False
-            
-        # 左边界校验：如果 target 以字母开头，前一个字符不能是字母
-        left_ok = True
-        if t[0].isalpha() and idx > 0:
-            if s[idx - 1].isalpha():
-                left_ok = False
-                
-        # 右边界校验：如果 target 以数字结尾，后一个字符不能是数字
-        right_ok = True
-        if t[-1].isdigit() and idx + len(t) < len(s):
-            if s[idx + len(t)].isdigit():
-                right_ok = False
-                
-        if left_ok and right_ok:
-            return True
-        idx += 1
-
-def is_consistent(target: str, scraped: str, extractor) -> bool:
-    """综合判断目标番号和网页刮到的番号是否一致。"""
-    if not target or not scraped:
-        return False
-        
-    # 1. 先尝试提取器（这会解决 ABC-123-C 与 ABC-123 一致的问题）
-    t_code = extractor.extract(target)
-    s_code = extractor.extract(scraped)
-    if t_code and s_code:
-        return normalize_code(t_code) == normalize_code(s_code)
-
-    # 2. 提取器失效，直接去符号比对
-    if normalize_code(target) == normalize_code(scraped):
-        return True
-        
-    # 3. 包含与边界校验（解决 heydouga-4030-2143 与 4030-2143）
-    return _check_contains(target, scraped)
 
 def get_cover_stem(target: str, scraped: str, extractor) -> str:
     """决定封面图片的文件名主干（不含扩展名）。"""

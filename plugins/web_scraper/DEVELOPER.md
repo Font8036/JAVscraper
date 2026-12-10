@@ -325,14 +325,10 @@ ProgressFn = Callable[[int, str, Optional[dict], str], None]
 
 ### 番号匹配
 
-`parse.is_matched(target, scraped)` 做归一化比较：
+用核心 `av_scraper.code_match.is_consistent(target, scraped, extractor)` 做三级判断（提取器标准形式 → 归一化直比 → 双向包含 + 边界校验），详见根 DEVELOPER.md 的 code_match.py 一节。插件侧两个调用点：
 
-```python
-def normalize_code(code: str) -> str:
-    s = code.upper()
-    s = s.replace("FC2PPV", "FC2").replace("FC2-PPV", "FC2")
-    return s.replace("-", "").replace("_", "")
-```
+- `fetch._process_one` 搜索结果点击决策：逐条扫 `.movie-list .item`，**第一条命中就点它**；没命中→兜底点第一条并记警告；
+- `source._update_row` 行状态 / `report.build_excel` mismatch 列：`is_consistent(keyword, fanhao, extractor)`。
 
 | 目标 | 刮到的 | 结果 |
 |---|---|---|
@@ -340,7 +336,9 @@ def normalize_code(code: str) -> str:
 | `abc-123` | `ABC-123` | ✓ |
 | `ABC_123` | `ABC-123` | ✓ |
 | `FC2-1234567` | `FC2PPV-1234567` | ✓ |
-| `ABC-123` | `ABC-123B` | ✗ |
+| `4030-2090` | `heydouga-4030-2090` | ✓（包含判定；反方向同样成立） |
+| `ABP-123-C` | `ABP-123-D` | ✓（提取器标准形式，需传 extractor） |
+| `ABC-123` | `ABC-123B` | ✓（右邻是字母不是数字，包含成立；旧的单级判断这里是 ✗） |
 
 ### 首次页面加载超时
 
@@ -414,7 +412,7 @@ FAILED_BG   = "#FFC7CE"    # 浅红：刮削失败
 
 ```python
 failed     = target and not scraped
-mismatched = target and scraped and not is_matched(target, scraped)
+mismatched = target and scraped and not is_consistent(target, scraped, extractor)
 ```
 
 **评分列始终写成超链接**（只要链接存在）：
@@ -490,21 +488,19 @@ for row in rows:
 - `_parse_metric` 是 `async` 函数，必须 `await`；
 - `inner_text` 会把 HTML 换行变成实际 `\n`，用 `re.sub(r"\s+", " ", ...)` 归一化。
 
-**四级排序**（`parse.pick_best`）：
+**过滤 + 三级排序**（`parse.pick_best`）：先用核心 `code_match.is_consistent(target_code, r.title_clean, extractor)` 把「番号一致」的候选筛出来——一条都不匹配就返回 None，调用方记「番号不同」跳过下载；再在命中者里用元组字典序排优先级：
 
 ```python
 def sort_key(r: SearchResult):
-    code = extractor.extract(r.title_clean)
-    level1 = 1 if code and normalize_code(code) == target_norm else 0
     level2 = 1 if r.has_thumbs_up else 0
     level3 = 1 if r.translated_from_chinese else 0
     level4 = r.downloads
-    return (level1, level2, level3, level4)
+    return (level2, level3, level4)
 
-return max(results, key=sort_key)
+return max(matched, key=sort_key)
 ```
 
-利用 Python 元组的字典序比较实现四级优先。**只要 `results` 非空，`max` 一定会返回一条**。
+利用 Python 元组的字典序比较实现三级优先。注意与旧版的区别：匹配从「提取器 + 归一化直比」放宽成三级判断，heydouga 这类提取器认不出的标题也能靠包含命中。
 
 **注意**：`pick_best` 接收核心的 `CodeExtractor` 实例，由 `SubtitleCatSource.__init__` 从 `ctx.app_config.scraper` 构造：
 
@@ -663,15 +659,7 @@ is_failed = ("下载失败" in status
 is_mismatch = "番号不一致" in status
 ```
 
-**状态列的判断逻辑**（`fetch._finalize_success`）：
-
-```python
-def _finalize_success(record: dict, keyword: str) -> str:
-    code = record.get("actual_code", "")
-    if code and not is_matched(keyword, code):
-        return "下载成功（番号不一致）"
-    return "下载成功"
-```
+**状态列的判断逻辑**：`pick_best` 在下载前就把不匹配的候选筛掉了——一条都不匹配时状态记「番号不同」并跳过下载；`actual_code` 记录选中条目标题里提取出的番号。报告把「番号不同」着浅黄（旧数据里的「下载成功（番号不一致）」也归入这一类，向后兼容）。
 
 ---
 
@@ -867,7 +855,7 @@ def sort_key(r):
 
 ### 番号格式差异
 
-`normalize_code` 目前只处理了 FC2 的前缀问题，其它格式差异需要用户手动调整输入。
+由核心 `code_match.is_consistent` 的三级判断处理（提取器标准形式 → 归一化 → 双向包含）：分隔符/大小写差异、FC2PPV 变体、heydouga 式前缀包含都能自动认。仍认不出的：两个番号之间不是"包含/后缀"关系的差异（比如同一部作品在两边是完全不同的编号体系），只能靠用户手动调整输入清单。
 
 ### 评论提取的脆弱性
 

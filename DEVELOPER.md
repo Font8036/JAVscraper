@@ -11,6 +11,7 @@
 - [环境搭建](#环境搭建)
 - [核心模块](#核心模块)
   - [scraper.py](#scraperpy)
+  - [code_match.py](#codematchpy)
   - [processor.py](#processorpy)
   - [reports.py](#reportspy)
   - [fileio.py](#fileiopy)
@@ -133,7 +134,10 @@ JAVscraper/
 │   ├── test_save_guard.py          # 保存失败三按钮处置流程的单元测试
 │   ├── test_plugin_poll.py         # 插件轮询（重入 / 异常后仍能继续）的单元测试
 │   ├── test_cli.py                 # 命令行模式（含 GBK 控制台安全）的单元测试
-│   └── test_plugin_config.py       # 插件配置原子写的单元测试
+│   ├── test_plugin_config.py       # 插件配置原子写的单元测试
+│   ├── test_config_form.py         # ConfigForm section 分块 / 分行逻辑的单元测试（不建窗口）
+│   ├── test_jellyfin_progress.py   # Jellyfin 进度文案格式化的单元测试
+│   └── test_code_match.py          # 番号一致判断三级逻辑的单元测试
 │
 └── av_scraper/                     # 主包
     ├── __init__.py                 # __version__
@@ -142,6 +146,7 @@ JAVscraper/
     ├── defaults.py                 # 默认前缀与扩展名
     ├── config.py                   # AppConfig / ScraperConfig / ProcessorConfig
     ├── scraper.py                  # 文件名解析
+    ├── code_match.py               # 番号一致判断（插件共用）
     ├── processor.py                # 文件移动 / 撤回
     ├── reports.py                  # JSON / TXT / CSV 导出
     ├── fileio.py                   # 写文件的公共处理（原子替换 / 占用识别）
@@ -275,6 +280,35 @@ def scan_directory(            # 单目录包装
 1. 在 `_compile_patterns` 里按需新增预编译正则集合；
 2. 在 `extract()` 里按优先级调用新的匹配方法；
 3. 注意返回的是标准化代码（如 `ABC-123`），大小写和分隔符统一。
+
+---
+
+### code_match.py
+
+**职责**：番号一致判断——两个番号是不是"同一个"。插件共用，零第三方依赖、纯字符串函数。
+
+**接口**：
+
+```python
+normalize_code(code) -> str
+is_consistent(target, scraped, extractor=None) -> bool
+```
+
+- `normalize_code`：全场唯一一份归一化规则——大写 → FC2PPV / FC2-PPV 折叠成 FC2 → 去掉 `-`、`_`、空格、制表符；
+- `is_consistent` 三级判断：① 两边都能被 `CodeExtractor` 识别时取标准形式再比（`ABP-123-C` vs `ABP-123-D`）——extractor 可选，不传或某边识别不出就落到下一级；② 归一化直比；③ **双向**包含 + 边界校验（needle 字母开头查左邻非字母、数字结尾查右邻非数字）——解决 `4030-2090` vs `heydouga-4030-2090`；
+- "一致"是对称关系，两个方向都查（旧版 javdb/parse.py 只查 target⊂scraped，反方向会漏）。
+
+**采纳地图**：
+
+| 调用点 | 用法 |
+|---|---|
+| javDB fetch 点击决策 | `is_consistent(keyword, 列表项番号文本, extractor)`，第一条命中就点它 |
+| javDB 行状态 / Excel mismatch 列 | `source._update_row`、`report.build_excel`（extractor 由调用方传入） |
+| javDB 封面命名 | `get_cover_stem` / `find_existing_cover`（f194d6b 起就在用） |
+| SubtitleCat pick_best | `is_consistent(target, title_clean, extractor)` 过滤候选 |
+| Jellyfin NFO | **不接**——文件夹名与 Excel 番号同出本软件的标准番号，逐字节精确匹配即可；不一致显示在 UI 上由用户手动处理 |
+
+**历史**：第①③级来自 f194d6b（2026-10-31）javdb/parse.py 的 `is_consistent` / `_check_contains`，当时只有封面命名在用；本次提升为核心组件，补上双向包含与统一归一化（去空格）。单测：`test/test_code_match.py`。
 
 ---
 
@@ -1172,7 +1206,7 @@ python test/gen_test_files.py --clean
 
 ### 单元测试
 
-当前 **250 个用例**全绿：
+当前 **265 个用例**全绿：
 
 ```bash
 python -m pytest -q                        # 全部
@@ -1180,6 +1214,7 @@ python -m pytest test/test_scraper.py -q   # 只跑番号提取
 ```
 
 - `test/test_scraper.py`：`CodeExtractor` 的提取规则与边界、文件分类、`scan_directory` / `scan_directories`
+- `test/test_code_match.py`：番号一致判断三级逻辑（归一化 / 提取器标准形式 / 双向包含边界），含 heydouga BUG 用例与反方向
 - `test/test_processor.py`：目标路径规划与三种冲突处理、"跟随视频命名"、移动执行的统计与进度回调（`progress` / `on_moved`）、移动记录的读写与撤回（含"撤回可重复执行"）
 - `test/test_config.py`：配置读写、旧字段迁移、非法选项回退，以及"程序改过配置要报告出来"
 - `test/test_gui_text.py`：预览重名提醒与失败日志的文案（纯字符串函数，不建窗口）

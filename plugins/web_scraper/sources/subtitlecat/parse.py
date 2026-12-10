@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+from av_scraper.code_match import is_consistent
+
 
 # ---- 语言映射 ----
 _LANG_MAP = {
@@ -89,12 +91,6 @@ def parse_title(raw: str) -> tuple[str, str, str, bool]:
     return clean, lang_raw, lang_cn, is_chinese
 
 
-def normalize_code(code: str) -> str:
-    """番号归一化，用于比较。"""
-    s = (code or "").upper()
-    s = s.replace("FC2PPV", "FC2").replace("FC2-PPV", "FC2")
-    return s.replace("-", "").replace("_", "")
-
 # ---- 选择最佳结果 ----
 def pick_best(
     results: list[SearchResult],
@@ -103,21 +99,17 @@ def pick_best(
 ) -> Optional[SearchResult]:
     """在「番号一致」的候选里挑最优。
 
-    如果一条都不匹配，返回 None —— 调用方据此跳过下载。
+    匹配走核心 code_match.is_consistent 的三级判断（提取器 → 归一化 →
+    双向包含），比旧版"提取器 + 归一化直比"宽容：heydouga 这类提取器
+    认不出的番号也能靠包含判一致。一条都不匹配时返回 None——调用方跳过下载。
     排序优先级：👍 > translated from Chinese > 下载量。
     """
     if not results:
         return None
 
-    target_norm = normalize_code(target_code)
-
-    def get_code(r: SearchResult) -> str:
-        code = extractor.extract(r.title_clean)
-        return code or ""
-
     matched = [
         r for r in results
-        if get_code(r) and normalize_code(get_code(r)) == target_norm
+        if is_consistent(target_code, r.title_clean, extractor)
     ]
     if not matched:
         return None

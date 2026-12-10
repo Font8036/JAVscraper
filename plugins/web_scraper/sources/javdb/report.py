@@ -14,7 +14,9 @@ try:
 except ImportError:
     HAS_PIL = False
 
-from .parse import parse_row, is_matched, find_existing_cover
+from av_scraper.code_match import is_consistent
+
+from .parse import parse_row, find_existing_cover
 
 MAX_ROW_HEIGHT_PT = 409.5
 B_COL_WIDTH_CHARS = 22
@@ -26,8 +28,14 @@ def build_excel(
     cover_dir: str | Path,
     *,
     on_log: Optional[Callable[[str], None]] = None,
+    extractor=None,   # CodeExtractor；mismatch 判断与封面查找共用，没传就按默认配置建一个
 ) -> None:
     log = on_log or (lambda s: None)
+
+    if extractor is None:
+        from av_scraper.scraper import CodeExtractor
+        from av_scraper.config import ScraperConfig
+        extractor = CodeExtractor(ScraperConfig())
 
     input_path = Path(input_csv)
     if not input_path.exists():
@@ -116,7 +124,10 @@ def build_excel(
             target = rec.get("目标番号", "") or ""
             scraped = rec.get("番号", "") or ""
             failed = bool(target and not scraped)
-            mismatched = bool(target and scraped and not is_matched(target, scraped))
+            mismatched = bool(
+                target and scraped
+                and not is_consistent(target, scraped, extractor)
+            )
 
             if failed:
                 cell_fmt = failed_cell_fmt
@@ -162,13 +173,7 @@ def build_excel(
             if not target:
                 continue
 
-            # 使用统一的方法查找
-            # 注意：需要在 report.py 顶部引入提取器或手动初始化一个
-            from av_scraper.scraper import CodeExtractor
-            from av_scraper.config import ScraperConfig
-            # 这里只是为了实例化，没有配置传入的话用默认的
-            extractor = CodeExtractor(ScraperConfig()) 
-            
+            # 使用统一的方法查找（extractor 在函数开头建好一次，不再逐行 new）
             img_path = find_existing_cover(cover_dir, target, fanhao, extractor)
             
             if img_path is None:
@@ -189,14 +194,6 @@ def build_excel(
 
     # 路径由调用方在"发布"成功后写日志 —— 这里拿到的可能只是临时文件路径
     log("数据处理完成")
-
-
-def _find_cover(cover_dir: Path, fanhao: str) -> Optional[Path]:
-    for ext in (".jpg", ".jpeg", ".png", ".webp"):
-        candidate = cover_dir / f"{fanhao}{ext}"
-        if candidate.exists():
-            return candidate
-    return None
 
 
 def _estimate_row_height(

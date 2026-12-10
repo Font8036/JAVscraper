@@ -167,6 +167,7 @@ JAVscraper/
         ├── common.py               # QueueLogHandler / human_size
         ├── app.py                  # 主窗口（含插件加载、状态栏）
         ├── config_window.py        # ConfigPage / ConfigWindow（统一配置窗口）
+        ├── dialogs.py              # 关于窗口 / 检查更新 / ask_string 输入框
         ├── scan_tab.py
         └── move_tab.py
 ```
@@ -462,7 +463,7 @@ AppConfig
 
 **扩展名分组**：`active_extension_group`（可见下拉）+ `extension_groups`（隐藏 dict，形如
 `{"默认": {"video": [...], "attachment": [...]}}`）。管理入口在配置窗口「扩展名分组」旁的「管理」
-（新建 / 删除 / 重命名，「默认」组不可删改）。切换分组时先把当前文本框写回旧分组、再载入新组；
+（新建 / 删除 / 重命名，「默认」组不可删改；新建/重命名的弹出框走 `gui/dialogs.py` 的 `ask_string`——simpledialog 的替代品，带软件图标与中文按钮）。切换分组时先把当前文本框写回旧分组、再载入新组；
 老配置没有 `extension_groups` 时，`load` 会用现有的 `video_extensions` / `attachment_extensions`
 初始化「默认」组。**扫描与移动永远只读 `video_extensions` / `attachment_extensions`**，分组只是编辑器。
 
@@ -1196,6 +1197,7 @@ python test/gen_test_files.py --clean
 - [ ] 关掉处置窗：直接关窗口 → 日志里应给出临时文件路径，已生成的内容不丢
 - [ ] 配置保存：改前缀 → 保存 → 重开 → 生效
 - [ ] 配置窗口：「应用」立即生效，不需要重启
+- [ ] 扩展名分组弹窗：管理窗口里点「新建」/「重命名」，弹出框应有软件图标、按钮为中文「确定 / 取消」
 - [ ] 表格/日志高度：改完立即生效于所有 Tab
 - [ ] 插件加载：完整版能看到插件标签页，核心版看不到
 - [ ] 插件错误处理：手动删掉某个插件的依赖，应显示错误标签页而非崩溃
@@ -1206,7 +1208,7 @@ python test/gen_test_files.py --clean
 
 ### 单元测试
 
-当前 **265 个用例**全绿：
+当前 **270 个用例**全绿：
 
 ```bash
 python -m pytest -q                        # 全部
@@ -1220,6 +1222,7 @@ python -m pytest test/test_scraper.py -q   # 只跑番号提取
 - `test/test_gui_text.py`：预览重名提醒与失败日志的文案（纯字符串函数，不建窗口）
 - `test/test_config_form.py`：ConfigForm 的 section 分块 / row_group 分行 / 标签宽度计算（都是不碰 Tk 的静态方法，直接挂类上调用），含 JavDB、Jellyfin 两个真实配置类的布局集成断言
 - `test/test_jellyfin_progress.py`：Jellyfin 进度文案「n/total（p%）」的格式化（纯函数，不建窗口；百分比两位小数、全角括号）
+- `test/test_ask_string.py`：ask_string 输入框的构建层（标题/预填、中文按钮钉桩、Return 确认 / Escape 取消）；建真 Tk root 但只测 `_build_input_dialog`，不走阻塞路径——合成按键经焦点窗口派发，需 deiconify + focus_force
 - `test/test_fileio.py`：临时文件写入、原子替换、错误分类、时间戳备选名
 - `test/test_save_guard.py`：占用处置状态机（重试 / 换名 / 另存为 / 关窗口），全部注入假弹窗
 - `test/test_plugin_poll.py`：插件轮询的顺序处理、重入拦截、异常后仍能继续

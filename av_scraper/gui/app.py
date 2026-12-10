@@ -18,6 +18,7 @@ from ..plugin_loader import discover_plugins, instantiate_plugin
 from ..widgets import ConfigForm
 from .common import apply_ui_scaling, centered_geometry, scale_size, set_window_icon
 from .config_window import ConfigPage, ConfigWindow
+from .dialogs import ask_string
 from .move_tab import MoveTab
 from .scan_tab import ScanTab
 
@@ -548,7 +549,7 @@ class App(tk.Tk):
         )]
 
     def _open_group_manager(self, scraper_form):
-        from tkinter import messagebox, simpledialog
+        from tkinter import messagebox
 
         dialog = tk.Toplevel(self)
         dialog.withdraw()               # 1. 先隐藏窗口，防止闪现
@@ -585,7 +586,7 @@ class App(tk.Tk):
         refresh_list()
 
         def add_group():
-            name = simpledialog.askstring("新建分组", "请输入分组名称：", parent=dialog)
+            name = ask_string(dialog, "新建分组", "请输入分组名称：")
             if name and name not in self.app_config.scraper.extension_groups:
                 self.app_config.scraper.extension_groups[name] = {"video": [], "attachment": []}
                 refresh_list()
@@ -629,7 +630,7 @@ class App(tk.Tk):
             if old_name == "默认":
                 messagebox.showwarning("提示", "不能重命名默认分组", parent=dialog)
                 return
-            new_name = simpledialog.askstring("重命名", "请输入新名称：", initialvalue=old_name, parent=dialog)
+            new_name = ask_string(dialog, "重命名", "请输入新名称：", initialvalue=old_name)
             if new_name and new_name not in self.app_config.scraper.extension_groups:
                 self.app_config.scraper.extension_groups[new_name] = self.app_config.scraper.extension_groups.pop(old_name)
                 refresh_list()

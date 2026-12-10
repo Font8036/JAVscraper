@@ -1,4 +1,4 @@
-"""关于对话框 + 检查更新。"""
+"""对话框工具：关于窗口、检查更新、模态输入框（ask_string）。"""
 
 from __future__ import annotations
 
@@ -214,3 +214,76 @@ def show_about(parent, plugins=None):
     # ---------- 显示 + 居中 ----------
     center_and_show(win, parent)
     return win
+
+
+# ---------- 模态输入框（simpledialog.askstring 的替代品） ----------
+
+
+def _build_input_dialog(
+    parent: tk.Misc,
+    title: str,
+    prompt: str,
+    initialvalue: str = "",
+) -> tuple[tk.Toplevel, ttk.Entry, list[str | None]]:
+    """搭出输入框对话框（不居中、不 grab、不阻塞），返回 ``(win, entry, result)``。
+
+    从 ``ask_string`` 里拆出来，单测可以直接构建并驱动回调断言，
+    不必走 ``wait_window`` 的阻塞路径。
+    """
+    win = tk.Toplevel(parent)
+    win.withdraw()                  # 先隐藏，center_and_show 定位后一次性显示，防闪现
+    win.title(title)
+    win.resizable(False, False)
+    set_window_icon(win)
+
+    frame = ttk.Frame(win, padding=(16, 12))
+    frame.pack(fill="both", expand=True)
+
+    ttk.Label(frame, text=prompt).pack(anchor="w")
+    entry = ttk.Entry(frame, width=30)
+    entry.pack(fill="x", pady=(8, 0))
+    if initialvalue:
+        entry.insert(0, initialvalue)
+
+    # 用列表当可变盒子：on_ok 写入，ask_string 在 wait_window 返回后读取
+    result: list[str | None] = [None]
+
+    def on_ok() -> None:
+        result[0] = entry.get()
+        win.destroy()
+
+    btns = ttk.Frame(frame)
+    btns.pack(fill="x", pady=(14, 0))
+    ttk.Button(btns, text="确定", width=6, command=on_ok).pack(side="right")
+    ttk.Button(btns, text="取消", width=6, command=win.destroy).pack(side="right", padx=(0, 8))
+
+    # Return 绑在 entry 上而不是窗口上：若焦点在按钮上按回车，
+    # 只触发按钮自身的激活，避免「按钮 + 窗口绑定」双路触发 on_ok。
+    entry.bind("<Return>", lambda _e: on_ok())
+    win.bind("<Escape>", lambda _e: win.destroy())
+    return win, entry, result
+
+
+def ask_string(
+    parent: tk.Misc,
+    title: str,
+    prompt: str,
+    *,
+    initialvalue: str = "",
+) -> str | None:
+    """模态输入框，替代 ``tkinter.simpledialog.askstring``。
+
+    内置 simpledialog 的窗口没有应用图标、按钮是英文 OK / Cancel；
+    这版走 ``set_window_icon`` + 中文「确定 / 取消」按钮，并居中到 parent。
+    返回约定与 askstring 一致：确定时返回输入框文本（可能是空串），
+    取消或关窗口时返回 ``None``。
+    """
+    win, entry, result = _build_input_dialog(parent, title, prompt, initialvalue)
+    center_and_show(win, parent)
+    win.transient(parent)
+    win.grab_set()
+    entry.focus_set()
+    if initialvalue:
+        entry.selection_range(0, "end")   # 重命名场景：全选，直接敲字即替换
+    win.wait_window()
+    return result[0]

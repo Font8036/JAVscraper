@@ -352,11 +352,13 @@ class FileProcessor:
         if handling == "覆盖":
             return target, "overwrite"
 
-        # rename：追加 _01 / _02 …
+        # rename：追加 .01 / .02 …
+        # 分隔符用 "." 不用 "_"：Jellyfin 关联外挂字幕/音频时，视频 stem 后紧跟的
+        # 字符必须是 "." 才认（_01 形状会挂不上视频，成孤儿文件）；.01 保住关联。
         stem, suffix = target.stem, target.suffix
         i = 1
         while True:
-            candidate = target.parent / f"{stem}_{i:02d}{suffix}"
+            candidate = target.parent / f"{stem}.{i:02d}{suffix}"
             if not candidate.exists() and str(candidate) not in taken:
                 return candidate, "rename"
             i += 1

@@ -239,7 +239,7 @@ FC2-1234567.mp4
 | --- | --- |
 | 跳过（默认不选） | 目标已有同名文件时不动这个文件 |
 | 覆盖 | 删掉已存在的目标文件再移入 ⚠ 无法找回 |
-| 重命名 | 目标名加 `_01`、`_02` 后缀（默认） |
+| 重命名 | 目标名加 `.01`、`.02` 后缀（默认） |
 
 如果一批里有多个文件会写到**同一个目标路径**（只有「覆盖」时才会发生），预览阶段会弹窗提醒，说明「覆盖」会丢哪个文件。
 
@@ -435,7 +435,7 @@ JAVscraper_cli.exe move results.json -t E:\sorted -y
 :: 只处理其中几个番号（相当于界面里勾选几行）
 JAVscraper_cli.exe move results.json -t E:\sorted -y --only ABP-123,SSIS-456
 
-:: 目标已有同名文件时改成覆盖（默认是「重命名」，加 _01）
+:: 目标已有同名文件时改成覆盖（默认是「重命名」，加 .01）
 JAVscraper_cli.exe move results.json -t E:\sorted -y --on-conflict overwrite
 
 :: 分段视频重新编号成 -part1、-part2
@@ -452,7 +452,7 @@ JAVscraper_cli.exe move results.json -t E:\sorted -y --part-naming
 | `--video-naming` | `keep` 保留原文件名 / `code` 按番号命名 |
 | `--attachment-naming` | `keep` / `code` / `follow`（跟随视频） |
 | `--part-naming` / `--no-part-naming` | 分段视频按 `-part1`、`-part2` 重新编号（默认跟配置） |
-| `--on-conflict` | `skip` 跳过 / `overwrite` 覆盖 / `rename` 加 `_01`（默认跟配置） |
+| `--on-conflict` | `skip` 跳过 / `overwrite` 覆盖 / `rename` 加 `.01`（默认跟配置） |
 
 预览里还会显示「分段命名」是否启用、以及**跨盘移动的数量**；如果有文件要跨盘（复制 + 删除，会明显变慢），会在 stderr 单独提醒并给出例子。
 
@@ -566,7 +566,7 @@ exit /b 1
 | 视频命名方式 | 保留原文件名 | 或「按提取码命名」 |
 | 附件命名方式 | 保留原文件名 | 或「按提取码命名」/「跟随视频命名」 |
 | 多视频启用 -partN 后缀 | 关 | 分段视频重编号成 `-part1`、`-part2` |
-| 文件冲突处理 | 重命名 | 跳过 / 覆盖 / 重命名（加 `_01`） |
+| 文件冲突处理 | 重命名 | 跳过 / 覆盖 / 重命名（加 `.01`） |
 
 ### 核心配置：应用
 

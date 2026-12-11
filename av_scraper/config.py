@@ -193,7 +193,7 @@ class ProcessorConfig:
             "tooltip": "目标目录已有同名文件时：\n"
                        "  跳过 — 不处理该文件\n"
                        "  覆盖 — 删除已存在的目标文件后移入 ⚠\n"
-                       "  重命名 — 目标名加 _01、_02 后缀",
+                       "  重命名 — 目标名加 .01、.02 后缀",
         },
     )
     recent_target_dirs: list[str] = field(

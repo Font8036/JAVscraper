@@ -166,16 +166,16 @@ def test_plan_rename_when_target_exists(dirs):
     make_file(dst / "ABP-123" / "ABP-123.mp4")
     (op,) = make_processor(dst).plan([result(a, "ABP-123")])
     assert op.status == "rename"
-    assert op.dst == dst / "ABP-123" / "ABP-123_01.mp4"
+    assert op.dst == dst / "ABP-123" / "ABP-123.01.mp4"
 
 
 def test_plan_rename_skips_taken_suffixes(dirs):
     src, dst, _ = dirs
     a = make_file(src / "ABP-123.mp4")
     make_file(dst / "ABP-123" / "ABP-123.mp4")
-    make_file(dst / "ABP-123" / "ABP-123_01.mp4")
+    make_file(dst / "ABP-123" / "ABP-123.01.mp4")
     (op,) = make_processor(dst).plan([result(a, "ABP-123")])
-    assert op.dst == dst / "ABP-123" / "ABP-123_02.mp4"
+    assert op.dst == dst / "ABP-123" / "ABP-123.02.mp4"
 
 
 def test_plan_skip_when_target_exists(dirs):
@@ -206,7 +206,7 @@ def test_plan_duplicate_targets_in_batch_get_suffixed(dirs):
     planned = make_processor(dst).plan([result(a, "ABP-123"), result(b, "ABP-123")])
     assert [p.status for p in planned] == ["move", "rename"]
     assert planned[0].dst == dst / "ABP-123" / "ABP-123.mp4"
-    assert planned[1].dst == dst / "ABP-123" / "ABP-123_01.mp4"
+    assert planned[1].dst == dst / "ABP-123" / "ABP-123.01.mp4"
 
 
 def test_plan_duplicate_targets_in_batch_skipped(dirs):
@@ -256,7 +256,7 @@ def test_find_collisions_detects_overwrite_group(dirs):
 
 
 def test_find_collisions_empty_when_renamed(dirs):
-    """「重命名」会把第二个改成 _01，目标路径不同 → 不算冲突。"""
+    """「重命名」会把第二个改成 .01，目标路径不同 → 不算冲突。"""
     src, dst, _ = dirs
     a = make_file(src / "a" / "ABP-123.mp4")
     b = make_file(src / "b" / "ABP-123.mp4")

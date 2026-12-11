@@ -547,7 +547,7 @@ def test_move_warns_when_target_is_on_another_drive(work_dir, monkeypatch):
 
 @pytest.mark.parametrize(
     ("handling", "expected"),
-    [("rename", "ABP-123_01.mp4"), ("overwrite", "ABP-123.mp4"), ("skip", None)],
+    [("rename", "ABP-123.01.mp4"), ("overwrite", "ABP-123.mp4"), ("skip", None)],
 )
 def test_move_conflict_handling(work_dir, handling, expected):
     src = make_file(work_dir / "src" / "ABP-123.mp4", "新的")
@@ -568,7 +568,7 @@ def test_move_conflict_handling(work_dir, handling, expected):
 
 
 def test_move_warns_when_two_files_share_a_target(work_dir):
-    """批内重名只在"覆盖"时才是真冲突：默认的「重命名」会把第二个改成 _01。"""
+    """批内重名只在"覆盖"时才是真冲突：默认的「重命名」会把第二个改成 .01。"""
     first = make_file(work_dir / "a" / "ABP-123.mp4")
     second = make_file(work_dir / "b" / "ABP-123.mp4")
     results = write_results(

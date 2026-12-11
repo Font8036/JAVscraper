@@ -101,6 +101,22 @@ def test_unknown_keys_are_ignored(cfg_dir):
     assert cfg.processor.target_directory == r"D:\x"
 
 
+def test_multi_attachment_defaults_true_and_round_trips(cfg_dir):
+    """多附件文件支持：默认开；旧配置没这个字段 → 读出来是开；关掉后往返保持。"""
+    path = write_config(cfg_dir / "config.json", {
+        "processor": {"target_directory": r"D:\x"},
+    })
+    cfg, notices = AppConfig.load_with_notices(path)
+    assert cfg.processor.multi_attachment is True
+    assert notices == []
+
+    cfg.processor.multi_attachment = False
+    cfg.save(path)
+    cfg2, notices2 = AppConfig.load_with_notices(path)
+    assert cfg2.processor.multi_attachment is False
+    assert notices2 == []
+
+
 # ---------------------------------------------------------------------------
 # 非法选项回退（要提示用户）
 # ---------------------------------------------------------------------------

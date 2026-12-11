@@ -588,6 +588,27 @@ def test_move_warns_when_two_files_share_a_target(work_dir):
     assert "--on-conflict rename" in overwritten.out
 
 
+def test_move_preview_shows_multi_attachment(work_dir):
+    src = make_file(work_dir / "src" / "ABP-123.mp4")
+    results = write_results(work_dir / "results.json", [entry(src, "ABP-123")])
+    res = run_cli(["move", str(results), "-t", str(work_dir / "dst"), "--dry-run",
+                   *config_args(work_dir)])
+    assert res.code == 0
+    line = next(l for l in res.out.splitlines() if "多附件" in l)
+    assert "启用" in line                      # 默认开
+
+
+def test_move_multi_attachment_flag_overrides_config(work_dir):
+    """--no-multi-attachment 关掉，预览行跟着变「关闭」。"""
+    src = make_file(work_dir / "src" / "ABP-123.mp4")
+    results = write_results(work_dir / "results.json", [entry(src, "ABP-123")])
+    res = run_cli(["move", str(results), "-t", str(work_dir / "dst"), "--dry-run",
+                   "--no-multi-attachment", *config_args(work_dir)])
+    assert res.code == 0
+    line = next(l for l in res.out.splitlines() if "多附件" in l)
+    assert "关闭" in line
+
+
 def test_move_saves_partial_record_when_interrupted(work_dir, monkeypatch):
     """Ctrl+C 之后已经移动的文件必须有记录，否则没有挽回手段。"""
     first = make_file(work_dir / "src" / "ABP-123.mp4")

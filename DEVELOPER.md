@@ -395,6 +395,32 @@ class MoveOperation:
 | 目标/<code>/ 里多个视频 | 退回保留原文件名 |
 | 平铺模式 | 只跟随源目录视频，不查目标目录 |
 
+**多附件文件支持 `config.multi_attachment`（默认开）**：
+
+同一视频有多个同扩展名附件（常见于多来源下载的字幕）会撞到同一个目标名。开启后，撞车组里的每个附件改名为「视频名.附件剩余名」：
+
+```
+按源目录分组（跟随模式）/ 按目标路径分组（按提取码模式）
+↓
+组内基础目标相同的附件 ≥2 个 → 每个成员算剩余名：
+    剩余名 = 附件 stem 剥掉自己的 extracted_code（大小写不敏感，
+             掐头去尾的 - _ . 空格也掐掉；不含码则整个 stem 保留）
+    剩余名非空 → 「基础目标 stem.剩余名.扩展名」
+    剩余名为空（附件原名就是「视频名.扩展名」）→ 保留裸目标
+↓
+改完名照旧进 _resolve_conflict（.01 是安全网）
+```
+
+- **为什么是 `.` 分隔**：Jellyfin 关联外挂字幕要求文件名去扩展名后以视频 stem 为前缀、且紧跟字符是 `.`（分隔符只认 `.`）。`ABP-123_01.srt` 挂不上视频（孤儿文件）；`ABP-123.zh-CN.srt` / `ABP-123.eng.srt` 都挂得上——`eng` 还会被 Jellyfin 认成语言码（ISO 639-2），`zh-CN` 不认（jellyfin#6302）落为标题残留，但不再是孤儿、来源信息保留；
+- **只剥提取码**：用记录自带的 `extracted_code`（扫描页产生的），不引入新的边界猜测；`_strip_code` 是模块级纯函数；
+- **分组按源目录**（跟随模式，与 `_plan_follow_video` 的「每个源目录独立处理」哲学一致）：别的目录单独来的一个字幕保留原名/裸名；
+- **按提取码命名模式**走 `_plan_by_code`，全批按目标路径分组；
+- **保留原文件名模式不生效**（不改附件名）；门禁在 `_multi_attachment_on`；
+- **单字幕 / 不同扩展名**不撞车 → 零行为变化；
+- 多分段时附件跟 part1 的 stem 做主干（`ABP-123-part1.zh.srt`）。
+
+测试：`test_strip_code_variants` + `test_processor.py` 的 3c 节 17 条。
+
 ---
 
 ### reports.py
@@ -452,7 +478,7 @@ AppConfig
 │   └── recent_scan_dirs(隐藏) / scan_directories(隐藏)
 ├── processor: ProcessorConfig
 │   ├── target_directory / move_to_extracted_folder
-│   ├── video_naming / attachment_naming / multipart_naming
+│   ├── video_naming / attachment_naming / multipart_naming / multi_attachment
 │   ├── existing_file_handling
 │   └── recent_target_dirs(隐藏) / input_json(隐藏)
 ├── confirm_on_close / auto_check_update / max_recent_dirs
@@ -549,6 +575,7 @@ def log_dir() -> Path: ...
 - 命令行**不写配置**（`config` 是只读子命令）。目标目录的缺省值取 `target_directory`，为空则取 `recent_target_dirs[0]`，与界面预填的逻辑保持一致。
 - **`scan` 一次可以给多个目录**：先把所有目录校验一遍（有一个不是目录就一个都不扫、退出码 1），再交给核心的 `scan_directories`；嵌套目录由 `on_skipped` 回调告知，命令行在 stderr 打「……在……里面，已跳过」——这是提醒，不是错误，退出码不受影响。
 - **分段命名用 `--part-naming` / `--no-part-naming` 覆盖配置**（默认跟 `multipart_naming`）。改名结果落在 `PlannedOperation.dst` 上，所以 `-v` 的明细里能直接看到 `XXX-cd1.mp4 → ABP-123-part1.mp4`；预览摘要只多一行「分段命名 启用/关闭」，不另开一个清单。
+- **多附件文件支持用 `--multi-attachment` / `--no-multi-attachment` 覆盖配置**（默认跟 `multi_attachment`）；预览摘要同样只多一行「多附件 启用/关闭」。
 - **保留上限复用核心的 `reports.cleanup_old_runs`**：只有走"时间戳运行目录"时才清理（`--flat` 和显式 `--json` 是用户自己指定的位置，不去动）；次数取配置的 `max_scan_history`，可用 `--keep N` 临时覆盖（0 = 不清理）。
 - **跨盘检测与界面同一套判定**：取源/目标"最近的已存在祖先"的 `st_dev` 比较，`skip` 不计；只把数量写进预览摘要（「跨盘移动」一行）并在 stderr 给一条带示例的提醒，确认问句也会带上跨盘数量——命令行没有"取消/继续"的额外弹窗，`--yes` 就是一次确认。
 
@@ -1209,10 +1236,11 @@ python test/gen_test_files.py --clean
 - [ ] 命令行与界面共用记录：命令行 `move ... -y` 之后，回界面点「撤回移动」应能把文件还原
 - [ ] 命令行多目录：`JAVscraper_cli.exe scan D:\a D:\a\sub` 应只扫一遍，并在 stderr 提示「……在……里面，已跳过」
 - [ ] 命令行分段命名：`move ... -y --part-naming` 后分段文件应成 `-part1`、`-part2`，附件跟随第一段；`undo` 后原文件名应恢复
+- [ ] 多附件文件支持：同目录两个同扩展名字幕（如 `ABP-123-zh-CN.srt` + `ABP-123-eng.srt`）移动后应成 `ABP-123.zh-CN.srt` / `ABP-123.eng.srt`，Jellyfin 重扫后两个字幕都在；单字幕不受影响；配置窗口「移动」段应有「多附件文件支持」开关
 
 ### 单元测试
 
-当前 **270 个用例**全绿：
+当前 **291 个用例**全绿：
 
 ```bash
 python -m pytest -q                        # 全部
@@ -1221,7 +1249,7 @@ python -m pytest test/test_scraper.py -q   # 只跑番号提取
 
 - `test/test_scraper.py`：`CodeExtractor` 的提取规则与边界、文件分类、`scan_directory` / `scan_directories`
 - `test/test_code_match.py`：番号一致判断三级逻辑（归一化 / 提取器标准形式 / 双向包含边界），含 heydouga BUG 用例与反方向
-- `test/test_processor.py`：目标路径规划与三种冲突处理、"跟随视频命名"、移动执行的统计与进度回调（`progress` / `on_moved`）、移动记录的读写与撤回（含"撤回可重复执行"）
+- `test/test_processor.py`：目标路径规划与三种冲突处理、"跟随视频命名"、多附件文件支持（区分名、`.01` 兜底、生效门禁、`_strip_code`）、移动执行的统计与进度回调（`progress` / `on_moved`）、移动记录的读写与撤回（含"撤回可重复执行"）
 - `test/test_config.py`：配置读写、旧字段迁移、非法选项回退，以及"程序改过配置要报告出来"
 - `test/test_gui_text.py`：预览重名提醒与失败日志的文案（纯字符串函数，不建窗口）
 - `test/test_config_form.py`：ConfigForm 的 section 分块 / row_group 分行 / 标签宽度计算（都是不碰 Tk 的静态方法，直接挂类上调用），含 JavDB、Jellyfin 两个真实配置类的布局集成断言

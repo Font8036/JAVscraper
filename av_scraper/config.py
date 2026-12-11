@@ -178,10 +178,28 @@ class ProcessorConfig:
         metadata={
             "label": "多视频启用 -partN 后缀",
             "kind": "bool",
+            "row_group": "multi",
             "tooltip": "同一番号下有多个视频时，自动重命名为「主干-part1」「主干-part2」…以便 Jellyfin 识别为同一部影片。\n"
                        "提取码命名时，主干为提取码。\n"
                        "保留原名时，主干为所有文件名的公共部分。\n"
                        "如果序号不连续（如只有 1、3 缺少 2）或无法解析，整组放弃并退回普通处理。",
+        },
+    )
+    multi_attachment: bool = field(
+        default=True,
+        metadata={
+            "label": "多附件文件支持",
+            "kind": "bool",
+            "row_group": "multi",
+            "tooltip": "针对多字幕文件设计。「跟随视频命名」或「按提取码命名」下，\n"
+                       "同一视频有多个同扩展名附件（常见于多来源下载的字幕）\n"
+                       "撞车时：\n"
+                       "  开启 — 各附件改名为「视频名.附件原名」：附件名里含提取码\n"
+                       "          就剥掉提取码（不含则不剥），Jellyfin 能挂上视频\n"
+                       "          且保留来源信息；\n"
+                       "  关闭 — 撞车的按序号加 .01、.02 后缀。\n"
+                       "「保留原文件名」模式不生效（不改附件名，\n"
+                       "撞车时同样加序号后缀）。",
         },
     )
     existing_file_handling: str = field(

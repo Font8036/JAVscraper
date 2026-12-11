@@ -26,6 +26,7 @@ from av_scraper.processor import (
     FileProcessor,
     MoveOperation,
     PlannedOperation,
+    _strip_code,
     find_target_collisions,
 )
 
@@ -292,11 +293,292 @@ def test_find_collisions_with_follow_video_attachments(dirs):
     s2 = make_file(src / "b.srt")
     proc = make_processor(
         dst, attachment_naming="跟随视频命名", existing_file_handling="覆盖",
+        multi_attachment=False,     # 关掉区分名，两个字幕才会裸撞车
     )
     planned = proc.plan(
         [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
     )
     assert list(find_target_collisions(planned)) == [str(dst / "ABP-123" / "ABP-123.srt")]
+
+
+# ---------------------------------------------------------------------------
+# 3c. plan：多附件文件支持（同扩展名附件撞车 → 「视频名.附件剩余名」）
+# ---------------------------------------------------------------------------
+def test_strip_code_variants():
+    """_strip_code：剥提取码的纯函数行为（大小写不敏感、掐头去尾分隔符）。"""
+    assert _strip_code("ABP-123-zh-CN", "ABP-123") == "zh-CN"
+    assert _strip_code("zh-CN.ABP-123", "ABP-123") == "zh-CN"
+    assert _strip_code("abp-123-eng", "ABP-123") == "eng"       # 大小写不敏感
+    assert _strip_code("ABP-123zh", "ABP-123") == "zh"           # 无分隔符
+    assert _strip_code("ABP-123 - zh", "ABP-123") == "zh"        # 空格也算分隔符
+    assert _strip_code("ABP-123", "ABP-123") == ""               # 剥完是空的
+    assert _strip_code("zh-CN", "ABP-123") == "zh-CN"            # 不含码 → 原样
+    assert _strip_code("anything", "") == "anything"             # 空码守卫
+
+
+def test_multi_attachment_two_subtitles_get_distinguished_names(dirs):
+    """用户的原始场景：ABP-123-zh-CN.srt + ABP-123-eng.srt →
+    都变成「视频名.剩余名」，不再是裸名 + .01 孤儿。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "ABP-123-zh-CN.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123.mp4"] == "ABP-123.mp4"
+    assert targets["ABP-123-zh-CN.srt"] == "ABP-123.zh-CN.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123.eng.srt"
+    assert all(p.status == "move" for p in planned)
+
+
+def test_multi_attachment_strips_code_case_insensitively(dirs):
+    """文件名里小写的番号照样剥；剩余名保留原样大小写。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "abp-123-zh.srt")
+    s2 = make_file(src / "ABP-123-EN.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["abp-123-zh.srt"] == "ABP-123.zh.srt"
+    assert targets["ABP-123-EN.srt"] == "ABP-123.EN.srt"
+
+
+def test_multi_attachment_without_code_keeps_whole_name(dirs):
+    """附件名里不含番号 → 剩余名就是整个 stem，照样前置视频名。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "zh-CN.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["zh-CN.srt"] == "ABP-123.zh-CN.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123.eng.srt"
+
+
+def test_multi_attachment_same_remainder_falls_back_to_numbered(dirs):
+    """一个带码一个不带码、剩余名相同 → 区分名也撞车 → .01 兜底。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "ABP-123-eng.srt")
+    s2 = make_file(src / "eng.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123-eng.srt"] == "ABP-123.eng.srt"
+    assert targets["eng.srt"] == "ABP-123.eng.01.srt"
+    assert [p.status for p in planned] == ["move", "move", "rename"]
+
+
+def test_multi_attachment_bare_remainder_keeps_plain_name(dirs):
+    """ABP-123.srt 剥完番号什么都不剩 → 保留裸名「视频名.srt」。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "ABP-123.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123.srt"] == "ABP-123.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123.eng.srt"
+
+
+def test_multi_attachment_bare_names_across_dirs_numbered(dirs):
+    """两个目录各来一个 ABP-123.srt：分组按目录独立，各只有一个成员
+    不打区分名，第二个靠 .01 兜底。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "a" / "ABP-123.srt")
+    s2 = make_file(src / "b" / "ABP-123.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {(p.src.parent.name, p.src.name): p.dst.name for p in planned}
+    assert targets[("src", "ABP-123.mp4")] == "ABP-123.mp4"
+    assert targets[("a", "ABP-123.srt")] == "ABP-123.srt"
+    assert targets[("b", "ABP-123.srt")] == "ABP-123.01.srt"
+
+
+def test_multi_attachment_grouping_is_per_directory(dirs):
+    """分组按目录独立：目录 a 的两个字幕打区分名；目录 b 没有视频、
+    目标番号文件夹还不存在 → 退回保留原名（单成员组不打区分名）。"""
+    src, dst, _ = dirs
+    v = make_file(src / "a" / "ABP-123.mp4")
+    s1 = make_file(src / "a" / "ABP-123-zh.srt")
+    s2 = make_file(src / "a" / "ABP-123-eng.srt")
+    s3 = make_file(src / "b" / "ABP-123-jpn.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123"),
+         result(s3, "ABP-123")]
+    )
+    targets = {(p.src.parent.name, p.src.name): p.dst.name for p in planned}
+    assert targets[("a", "ABP-123-zh.srt")] == "ABP-123.zh.srt"
+    assert targets[("a", "ABP-123-eng.srt")] == "ABP-123.eng.srt"
+    assert targets[("b", "ABP-123-jpn.srt")] == "ABP-123-jpn.srt"
+
+
+def test_multi_attachment_single_subtitle_unchanged(dirs):
+    """单字幕不撞车 → 行为零变化（钉桩）。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s = make_file(src / "ABP-123-zh-CN.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123-zh-CN.srt"] == "ABP-123.srt"
+
+
+def test_multi_attachment_different_extensions_unchanged(dirs):
+    """srt + ass 各一个 → 目标扩展名不同，不撞车 → 零变化。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "ABP-123-zh.srt")
+    a1 = make_file(src / "ABP-123-eng.ass")
+    proc = FileProcessor(
+        ProcessorConfig(
+            target_directory=str(dst), move_to_extracted_folder=True,
+            video_naming="保留原文件名", attachment_naming="跟随视频命名",
+            existing_file_handling="重命名",
+        ),
+        video_exts=[".mp4"], attachment_exts=[".srt", ".ass"],
+    )
+    planned = proc.plan([result(v, "ABP-123"), result(s1, "ABP-123"),
+                         result(a1, "ABP-123")])
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123-zh.srt"] == "ABP-123.srt"
+    assert targets["ABP-123-eng.ass"] == "ABP-123.ass"
+
+
+def test_multi_attachment_three_subtitles(dirs):
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "ABP-123-zh.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    s3 = make_file(src / "ABP-123-jpn.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123"),
+         result(s3, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123-zh.srt"] == "ABP-123.zh.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123.eng.srt"
+    assert targets["ABP-123-jpn.srt"] == "ABP-123.jpn.srt"
+
+
+def test_multi_attachment_by_code_naming(dirs):
+    """按提取码命名模式同样生效（走 _plan_by_code 路径）。"""
+    src, dst, _ = dirs
+    v = make_file(src / "乱七八糟.mp4")
+    s1 = make_file(src / "ABP-123-zh-CN.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    planned = make_processor(dst, video_naming="按提取码命名",
+                             attachment_naming="按提取码命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["乱七八糟.mp4"] == "ABP-123.mp4"
+    assert targets["ABP-123-zh-CN.srt"] == "ABP-123.zh-CN.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123.eng.srt"
+
+
+def test_multi_attachment_keep_names_mode_ignored(dirs):
+    """保留原文件名模式不生效：两个 ABP-123-eng.srt 撞车 → .01 兜底。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "a" / "ABP-123-eng.srt")
+    s2 = make_file(src / "b" / "ABP-123-eng.srt")
+    planned = make_processor(dst).plan(          # 默认保留原文件名
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {(p.src.parent.name, p.src.name): p.dst.name for p in planned}
+    assert targets[("a", "ABP-123-eng.srt")] == "ABP-123-eng.srt"
+    assert targets[("b", "ABP-123-eng.srt")] == "ABP-123-eng.01.srt"
+
+
+def test_multi_attachment_disabled_by_config(dirs):
+    """开关关掉（跟随模式）→ 回到裸撞车 + .01。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "ABP-123-zh-CN.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名",
+                             multi_attachment=False).plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123-zh-CN.srt"] == "ABP-123.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123.01.srt"
+
+
+def test_multi_attachment_multipart_part1(dirs):
+    """多分段：附件的区分名拿 part1 的 stem 做主干。"""
+    src, dst, _ = dirs
+    v1 = make_file(src / "ABP-123-cd1.mp4", "aaaa")
+    v2 = make_file(src / "ABP-123-cd2.mp4", "aaaa")
+    s1 = make_file(src / "ABP-123-zh.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    proc = make_processor(dst, attachment_naming="跟随视频命名",
+                          video_naming="按提取码命名", multipart_naming=True)
+    planned = proc.plan([result(v1, "ABP-123"), result(v2, "ABP-123"),
+                         result(s1, "ABP-123"), result(s2, "ABP-123")])
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123-cd1.mp4"] == "ABP-123-part1.mp4"
+    assert targets["ABP-123-cd2.mp4"] == "ABP-123-part2.mp4"
+    assert targets["ABP-123-zh.srt"] == "ABP-123-part1.zh.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123-part1.eng.srt"
+
+
+def test_multi_attachment_flat_mode(dirs):
+    """平铺模式同样生效。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "ABP-123-zh.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名",
+                             move_to_extracted_folder=False).plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123-zh.srt"] == "ABP-123.zh.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123.eng.srt"
+
+
+def test_multi_attachment_existing_file_on_disk_numbered(dirs):
+    """目标目录里已有 ABP-123.eng.srt → 区分名撞上已存在的文件 → .01。"""
+    src, dst, _ = dirs
+    v = make_file(src / "ABP-123.mp4")
+    s1 = make_file(src / "ABP-123-zh.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    make_file(dst / "ABP-123" / "ABP-123.eng.srt", "旧的")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(v, "ABP-123"), result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123-zh.srt"] == "ABP-123.zh.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123.eng.01.srt"
+    assert [p.status for p in planned] == ["move", "move", "rename"]
+
+
+def test_multi_attachment_target_dir_fallback_branch(dirs):
+    """源目录没视频、目标目录里有：两个附件都跟随它，区分名照打。"""
+    src, dst, _ = dirs
+    make_file(dst / "ABP-123" / "ABP-123某某标题.mp4")
+    s1 = make_file(src / "ABP-123-zh.srt")
+    s2 = make_file(src / "ABP-123-eng.srt")
+    planned = make_processor(dst, attachment_naming="跟随视频命名").plan(
+        [result(s1, "ABP-123"), result(s2, "ABP-123")]
+    )
+    targets = {p.src.name: p.dst.name for p in planned}
+    assert targets["ABP-123-zh.srt"] == "ABP-123某某标题.zh.srt"
+    assert targets["ABP-123-eng.srt"] == "ABP-123某某标题.eng.srt"
 
 
 # ---------------------------------------------------------------------------

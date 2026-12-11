@@ -229,6 +229,8 @@ def apply_overrides(pcfg: ProcessorConfig, args: argparse.Namespace) -> Processo
         overrides["attachment_naming"] = _ATTACHMENT_NAMING[args.attachment_naming]
     if getattr(args, "part_naming", None) is not None:
         overrides["multipart_naming"] = args.part_naming
+    if getattr(args, "multi_attachment", None) is not None:
+        overrides["multi_attachment"] = args.multi_attachment
     if getattr(args, "on_conflict", None):
         overrides["existing_file_handling"] = _CONFLICT_HANDLING[args.on_conflict]
     return replace(pcfg, **overrides) if overrides else pcfg
@@ -389,6 +391,7 @@ def format_plan_preview(
     total: int,
     only: set[str],
     part_naming: bool = False,
+    multi_attachment: bool = True,
     cross_drive: int = 0,
     limit: int = DEFAULT_LIMIT,
     verbose: bool = False,
@@ -398,6 +401,7 @@ def format_plan_preview(
         ("目标目录", target or "(未设置)"),
         ("文件冲突处理", conflict),
         ("分段命名", "启用" if part_naming else "关闭"),
+        ("多附件", "启用" if multi_attachment else "关闭"),
     ]
     if cross_drive:
         rows.append(("跨盘移动", f"{cross_drive} 个（复制 + 删除，会明显变慢）"))
@@ -652,6 +656,7 @@ def cmd_move(args: argparse.Namespace, ui: Console) -> int:
         total=len(results),
         only=only,
         part_naming=pcfg.multipart_naming,
+        multi_attachment=pcfg.multi_attachment,
         cross_drive=len(cross_drive),
         limit=args.limit,
         verbose=args.verbose,
@@ -903,6 +908,10 @@ def build_parser(prog: str = "javscraper") -> argparse.ArgumentParser:
     move.add_argument("--part-naming", action=argparse.BooleanOptionalAction,
                       default=None,
                       help="多分段视频按 -part1/-part2 顺序改名（默认取配置）")
+    move.add_argument("--multi-attachment", action=argparse.BooleanOptionalAction,
+                      default=None,
+                      help="多附件文件支持：同扩展名附件撞车时按「视频名.附件原名」"
+                           "区分命名（默认取配置）")
     move.add_argument("--on-conflict", choices=sorted(_CONFLICT_HANDLING),
                       metavar="{skip,overwrite,rename}",
                       help="目标已存在同名文件时怎么办")

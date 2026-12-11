@@ -51,6 +51,18 @@ def find_target_collisions(
     return {dst: ops for dst, ops in groups.items() if len(ops) > 1}
 
 
+def _strip_code(stem: str, code: str) -> str:
+    """从附件文件名（不含扩展名）里剥掉提取码，返回剩余部分。
+
+    大小写不敏感；code 在 stem 里出现就去掉（可能出现多次），掐头去尾的
+    分隔符（- _ . 空格）也掐掉；stem 里不含 code 则原样返回。
+    「多附件文件支持」（config.multi_attachment）的区分名用。
+    """
+    if not code:
+        return stem
+    return re.sub(re.escape(code), "", stem, flags=re.IGNORECASE).strip("-_ .")
+
+
 class FileProcessor:
     def __init__(
         self,
@@ -167,6 +179,7 @@ class FileProcessor:
     def _plan_by_code(self, extracted: list[dict]) -> list[PlannedOperation]:
         taken: set[str] = set()
         planned: list[PlannedOperation] = []
+        distinguished = self._distinguished_attachment_targets(extracted)
         for r in extracted:
             src = Path(r["file_path"])
             code = r["extracted_code"]
@@ -181,6 +194,8 @@ class FileProcessor:
                 target = self._target_path(
                     src, code, is_attachment=self._is_attachment(src),
                 )
+                if str(src) in distinguished:
+                    target = distinguished[str(src)]
 
             final, status = self._resolve_conflict(target, taken)
             planned.append(PlannedOperation(
@@ -241,28 +256,50 @@ class FileProcessor:
                             main_video = v
                             break
 
-            # 主视频先规划，拿到目标路径
+            # 主视频先算目标路径（附件的区分名要拿它当 stem），发射放在预扫描后面
+            main_src: Path | None = None
+            main_code = ""
             video_target: Path | None = None
             if main_video is not None:
-                code = main_video["extracted_code"]
-                src = Path(main_video["file_path"])
-                if str(src) in self._multipart_map:
-                    name = self._multipart_map[str(src)]
+                main_src = Path(main_video["file_path"])
+                main_code = main_video["extracted_code"]
+                if str(main_src) in self._multipart_map:
+                    name = self._multipart_map[str(main_src)]
                     if self.config.move_to_extracted_folder:
-                        target = Path(self.config.target_directory) / code / name
+                        video_target = Path(self.config.target_directory) / main_code / name
                     else:
-                        target = Path(self.config.target_directory) / name
+                        video_target = Path(self.config.target_directory) / name
                 else:
-                    target = self._target_path(src, code)
-                _emit(src, target, code)
-                video_target = target
+                    video_target = self._target_path(main_src, main_code)
+
+            # 预扫描本目录的附件：基础目标 + 撞车组的区分名（多附件文件支持）
+            att_base: dict[str, Path] = {}
+            att_entries: list[tuple[Path, str, Path]] = []
+            for r in items:
+                src = Path(r["file_path"])
+                if str(src) in self._multipart_map or not self._is_attachment(src):
+                    continue
+                code = r["extracted_code"]
+                if video_target is not None:
+                    base = video_target.with_suffix(src.suffix)
+                else:
+                    tv = self._find_target_video(code, cache=target_video_cache)
+                    if tv is not None:
+                        base = tv.parent / f"{tv.stem}{src.suffix}"
+                    else:
+                        base = self._target_path(src, code, is_attachment=True)
+                att_base[str(src)] = base
+                att_entries.append((src, code, base))
+            distinguished = self._attachment_distinguished_targets(att_entries)
+
+            if main_src is not None and video_target is not None:
+                _emit(main_src, video_target, main_code)
 
             for r in items:
                 if main_video is not None and r is main_video:
                     continue
                 src = Path(r["file_path"])
                 code = r["extracted_code"]
-                is_att = self._is_attachment(src)
 
                 # 如果当前文件也在 _multipart_map 里（即其它 part），按 part 规划
                 if str(src) in self._multipart_map:
@@ -272,16 +309,13 @@ class FileProcessor:
                     else:
                         target = Path(self.config.target_directory) / name
                     _emit(src, target, code)
-                elif main_video is not None and video_target is not None and is_att:
-                    _emit(src, video_target.with_suffix(src.suffix), code)
-                elif is_att:
-                    tv = self._find_target_video(code, cache=target_video_cache)
-                    if tv is not None:
-                        _emit(src, tv.parent / f"{tv.stem}{src.suffix}", code)
-                    else:
-                        _emit(src, self._target_path(src, code, is_attachment=True), code)
+                elif str(src) in distinguished:
+                    _emit(src, distinguished[str(src)], code)
+                elif str(src) in att_base:
+                    _emit(src, att_base[str(src)], code)
                 else:
-                    _emit(src, self._target_path(src, code, is_attachment=is_att), code)
+                    _emit(src, self._target_path(
+                        src, code, is_attachment=self._is_attachment(src)), code)
 
         return planned
 
@@ -290,6 +324,55 @@ class FileProcessor:
 
     def _is_attachment(self, path: str | Path) -> bool:
         return Path(path).suffix.lower() in self._attachment_exts
+
+    @property
+    def _multi_attachment_on(self) -> bool:
+        """多附件文件支持是否生效：开关打开，且附件命名方式能算出"视频名"。
+
+        「保留原文件名」不改附件名，谈不上区分名，不生效。
+        """
+        return (self.config.multi_attachment
+                and self.config.attachment_naming in ("跟随视频命名", "按提取码命名"))
+
+    def _attachment_distinguished_targets(
+        self, entries: list[tuple[Path, str, Path]],
+    ) -> dict[str, Path]:
+        """按基础目标给附件分组；同组 ≥2 个（撞车）→ 给成员算区分目标。
+
+        区分名 = 「基础目标的 stem.附件剩余名」，剩余名 = 附件 stem 剥掉
+        自己的提取码（不含则整个 stem）。剩余为空的成员（附件原名就是
+        「视频名.扩展名」）不入表——保留裸目标，真撞了由 _resolve_conflict
+        加 .01。返回 {str(src): 区分目标}。开关关着或命名模式不在
+        生效范围内（见 _multi_attachment_on）一律返回空表。
+        """
+        if not self._multi_attachment_on:
+            return {}
+        groups: dict[str, list[tuple[Path, str, Path]]] = {}
+        for src, code, base in entries:
+            groups.setdefault(str(base), []).append((src, code, base))
+        result: dict[str, Path] = {}
+        for members in groups.values():
+            if len(members) < 2:
+                continue
+            for src, code, base in members:
+                rest = _strip_code(src.stem, code)
+                if rest:
+                    result[str(src)] = base.parent / f"{base.stem}.{rest}{base.suffix}"
+        return result
+
+    def _distinguished_attachment_targets(
+        self, extracted: list[dict],
+    ) -> dict[str, Path]:
+        """_plan_by_code 用：按提取码命名路径的附件区分名表。"""
+        entries: list[tuple[Path, str, Path]] = []
+        for r in extracted:
+            src = Path(r["file_path"])
+            if not self._is_attachment(src) or str(src) in self._multipart_map:
+                continue
+            code = r["extracted_code"]
+            entries.append(
+                (src, code, self._target_path(src, code, is_attachment=True)))
+        return self._attachment_distinguished_targets(entries)
 
     def _find_target_video(
         self, code: str, *, cache: dict[str, Path | None],

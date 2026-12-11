@@ -17,6 +17,7 @@ tmp/
 pyi-archive_viewer
 *.png
 handoff.md
+环境说明.md
 # 生成的文件（注意：不能整目录忽略 test/，否则 test/ 里的测试用例没法纳入版本管理）
 files/
 files_*/

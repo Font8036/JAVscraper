@@ -1077,7 +1077,7 @@ for /d /r plugins %%d in (__pycache__) do @if exist "%%d" rmdir /s /q "%%d" 2>nu
 ### 核心版
 
 ```cmd
-pyinstaller -D -w -n JAVscraper_core_v0.5.23_win64 ^
+pyinstaller -D -w -n JAVscraper_core_v0.5.29_win64 ^
     --icon=assets/icon.ico ^
     --add-data "assets;assets" ^
     --paths . ^
@@ -1085,12 +1085,12 @@ pyinstaller -D -w -n JAVscraper_core_v0.5.23_win64 ^
     run.py
 ```
 
-产物：`dist/JAVscraper_core_v0.5.23_win64/`，里面有同名 exe（目录约 37 MB）。
+产物：`dist/JAVscraper_core_v0.5.29_win64/`，里面有同名 exe（目录约 37 MB）。
 
 ### 完整版
 
 ```cmd
-pyinstaller -D -w -n JAVscraper_full_v0.5.23_win64 ^
+pyinstaller -D -w -n JAVscraper_full_v0.5.29_win64 ^
     --icon=assets/icon.ico ^
     --add-data "assets;assets" ^
     --paths . ^
@@ -1103,7 +1103,7 @@ pyinstaller -D -w -n JAVscraper_full_v0.5.23_win64 ^
     run_full.py
 ```
 
-产物：`dist/JAVscraper_full_v0.5.23_win64/`（约 148 MB）。
+产物：`dist/JAVscraper_full_v0.5.29_win64/`（约 148 MB）。
 
 | 参数 | 作用 |
 |---|---|
@@ -1139,8 +1139,8 @@ exe 名**不带版本号**（方便加进 PATH、反复敲），版本用 `JAVsc
 
 ```cmd
 cd dist
-7z a -t7z JAVscraper_core_v0.5.23_win64.7z JAVscraper_core_v0.5.23_win64
-7z a -t7z JAVscraper_full_v0.5.23_win64.7z JAVscraper_full_v0.5.23_win64
+7z a -t7z JAVscraper_core_v0.5.29_win64.7z JAVscraper_core_v0.5.29_win64
+7z a -t7z JAVscraper_full_v0.5.29_win64.7z JAVscraper_full_v0.5.29_win64
 7z a -t7z JAVscraper_cli.7z JAVscraper_cli
 ```
 
@@ -1159,8 +1159,8 @@ cd dist
 在打包后手动删除：
 
 ```cmd
-del /q dist\JAVscraper_full_v0.5.23_win64\_internal\plugins\web_scraper\config.json
-del /q dist\JAVscraper_full_v0.5.23_win64\_internal\plugins\jellyfin_nfo\config.json
+del /q dist\JAVscraper_full_v0.5.29_win64\_internal\plugins\web_scraper\config.json
+del /q dist\JAVscraper_full_v0.5.29_win64\_internal\plugins\jellyfin_nfo\config.json
 ```
 
 或者干脆在打包前把源码里的插件 `config.json` 临时移走。

@@ -18,7 +18,6 @@ logger = logging.getLogger(__name__)
 
 class WebScraperPlugin:
     name = "爬虫"
-    version = "1.4"
 
     def __init__(self, ctx: PluginContext) -> None:
         self.ctx = ctx

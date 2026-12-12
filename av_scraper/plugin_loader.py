@@ -176,7 +176,13 @@ def instantiate_plugin(spec: PluginSpec, ctx: PluginContext) -> Plugin | None:
     if spec.plugin_class is None:
         return None
     try:
-        return spec.plugin_class(ctx)
+        plugin = spec.plugin_class(ctx)
+        # 版本以 plugin.json（manifest）为准：关于页等消费者读实例的
+        # version，以前读的是 tab.py 类属性——和 manifest 两处各写一份，
+        # 升了版本关于页还显示旧数。加载时盖到实例属性上（tab.py 不再
+        # 定义 version）。
+        plugin.version = spec.version
+        return plugin
     except Exception:
         logger.exception("插件 %s 实例化失败", spec.name)
         return None

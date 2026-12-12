@@ -37,7 +37,6 @@ def _format_progress(current: int, total: int) -> str:
 
 class JellyfinNfoPlugin:
     name = "Jellyfin NFO"
-    version = "1.7"
 
     def __init__(self, ctx: PluginContext) -> None:
         self.ctx = ctx

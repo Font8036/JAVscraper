@@ -853,7 +853,7 @@ class PluginContext:
 
 class Plugin(Protocol):
     name: str
-    version: str
+    version: str        # plugin_loader 实例化时从 plugin.json 盖上（manifest 是唯一来源）
 
     def __init__(self, ctx: PluginContext) -> None: ...
 
@@ -888,6 +888,7 @@ class Plugin(Protocol):
 
 5. **实例化**：
    - 用 `PluginContext` 构造实例；
+   - **把 `spec.version` 盖到实例的 `version` 上**——manifest 是版本号的唯一来源（关于页等消费者读实例属性；tab.py 不再定义 `version` 类属性）；
    - 调用 `plugin.create_tab(notebook)`，把返回的 Frame 加到 Notebook。
 
 6. **配置页收集**：App 打开配置窗口时，遍历所有已加载插件，调用 `config_pages()` 收集它们的配置页。
@@ -991,7 +992,7 @@ from av_scraper.widgets import ConfigForm
 
 class MyPlugin:
     name = "我的插件"
-    version = "1.0.0"
+    # version 不用写——plugin_loader 实例化时从 plugin.json 盖上
 
     def __init__(self, ctx: PluginContext) -> None:
         self.ctx = ctx

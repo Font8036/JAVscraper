@@ -24,7 +24,8 @@ class PluginContext:
 
 class Plugin(Protocol):
     name: str
-    version: str
+    version: str        # plugin_loader 实例化时从 plugin.json 盖上（manifest
+                        # 是唯一来源），插件类不必自己定义
 
     def __init__(self, ctx: PluginContext) -> None: ...
 

@@ -2,8 +2,8 @@
 
 Win32 那半（AttachConsole / AllocConsole / CONOUT$ 重开）没法无头覆盖，
 拆开来测：纯逻辑（CP→编码、分发顺序、流可用 no-op、有控制台 no-op、
-alloc 停顿）走单测；冻结 exe 的真机部分进手工清单（打包 exe 从 cmd 跑
-→ 输出回同一终端、move 能确认、双击仍是 GUI）。
+无窗口关联重开探针、alloc 停顿）走单测；冻结 exe 的真机部分进手工清单
+（打包 exe 从 cmd 跑 → 输出回同一终端、move 能确认、双击仍是 GUI）。
 """
 
 from __future__ import annotations
@@ -113,3 +113,38 @@ def test_ensure_console_noop_when_console_exists(monkeypatch):
     sin = sys.stdin
     assert entry._ensure_console_for_cli() is False
     assert sys.stdout is None and sys.stderr is None and sys.stdin is sin
+
+
+def test_ensure_console_reopens_windowless_association(monkeypatch):
+    """③ 无窗口控制台关联（ConPTY：GW=0、std 流 None）：CONOUT$ 重开即
+    探针——关联在（重开成功）→ 输出经 conhost 回 WT 页签，attach 不该
+    被碰到。"""
+    kernel32 = ctypes.windll.kernel32
+    monkeypatch.setattr(kernel32, "GetConsoleWindow", lambda: 0)
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    reopens: list[str] = []
+    monkeypatch.setattr(entry, "_reopen_console_streams", reopens.append)
+    monkeypatch.setattr(
+        kernel32, "AttachConsole", lambda _pid: reopens.append("attach!") or 1)
+    assert entry._ensure_console_for_cli() is False
+    assert reopens and "attach!" not in reopens
+
+
+def test_ensure_console_falls_through_to_attach(monkeypatch):
+    """③ 重开抛（没有关联）→ 静默落 ④ AttachConsole，挂上后再重开。"""
+    kernel32 = ctypes.windll.kernel32
+    monkeypatch.setattr(kernel32, "GetConsoleWindow", lambda: 0)
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    n = {"count": 0}
+
+    def fake_reopen(enc):
+        n["count"] += 1
+        if n["count"] == 1:      # ③ 探针：无关联，open 抛
+            raise OSError(2, "no such file")
+
+    monkeypatch.setattr(entry, "_reopen_console_streams", fake_reopen)
+    monkeypatch.setattr(kernel32, "AttachConsole", lambda _pid: 1)
+    assert entry._ensure_console_for_cli() is False
+    assert n["count"] == 2        # ③ 探针抛 → ④ attach 后重开

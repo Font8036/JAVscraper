@@ -8,11 +8,11 @@
 
 核心版/完整版是窗口化打包（-w）：从终端起时控制台关联不一定在
 （GetConsoleWindow 可能是 0），但 std 流往往已经能用——终端把管道
-句柄传给了子进程（Windows Terminal/ConPTY 正是这样）。所以 CLI 路径
-先用 `_ensure_console_for_cli()` 保障：流可用就原样用；流丢了再
-AttachConsole 挂父控制台，挂不上就 AllocConsole 开新窗口（退出前按
-回车留输出）。CLI 版（run_cli.py）是 -c 打包、永远有控制台，这套全程
-no-op。
+句柄传给了子进程。所以 CLI 路径先用 `_ensure_console_for_cli()` 保障：
+流可用就原样用；无窗口控制台关联（WT/ConPTY）→ 重开 CONOUT$；流丢了
+又没关联 → AttachConsole 挂父控制台，挂不上就 AllocConsole 开新窗口
+（退出前按回车留输出）。CLI 版（run_cli.py）是 -c 打包、永远有控制台，
+这套全程 no-op。
 """
 
 from __future__ import annotations
@@ -104,22 +104,24 @@ def _console_log(msg: str) -> None:
 def _ensure_console_for_cli() -> bool:
     """CLI 路径开工前保障控制台；返回 True 表示 AllocConsole 新开了一个。
 
-    四道闸门，按"输出能回到哪里"从好到差排：
+    五道闸门，按"输出能回到哪里"从好到差排：
 
-    ① std 流可用——从终端起（Windows Terminal/ConPTY、各种终端模拟器、
-       CI）：终端把管道句柄传给了子进程，输出顺着继承的句柄原路回终端，
-       控制台一个不碰。
+    ① std 流可用——从终端起（CI、DSH、cmd /c 重定向）：终端把管道句柄
+       传给了子进程，输出顺着继承的句柄原路回终端，控制台一个不碰。
     ② 已有控制台窗口——源码跑、CLI 版（-c 打包）：no-op。
-    ③ AttachConsole(-1) 挂父控制台：重开 CONOUT$/CONIN$，输出回原始终端、
+    ③ 无窗口控制台关联——ConPTY（Windows Terminal）：conhost 把关联
+       传给了窗口化子进程（关联继承不看子系统），但 std 句柄是 NULL
+       （CPython → None）、控制台又没有窗口（GetConsoleWindow 看不见）。
+       重开 CONOUT$ 即探针：关联在 → 重开成功，输出经 conhost 回 WT
+       页签；不在（open 抛）→ 落 ④⑤。真机实测（2026-12-19，WT 托管
+       PS）：GW=0、attach 被拒 lasterr=5、std 流 None——正是 ③ 的领域。
+    ④ AttachConsole(-1) 挂父控制台：重开 CONOUT$/CONIN$，输出回原始终端、
        确认提问能打字。
-    ④ 挂不上（父进程没有控制台：快捷方式带参 / 计划任务 / 双击）：
+    ⑤ 挂不上（父进程没有控制台：快捷方式带参 / 计划任务 / 双击）：
        AllocConsole 开新窗口 + 码表设 65001，调用方退出前按回车留输出
        （否则窗口随进程消失）。
 
-    真机实测（2026-12-19，Windows Terminal 托管 cmd）：③ 在 ConPTY 下
-    被拒——attach=0 lasterr=5（ACCESS_DENIED，伪控制台的绑定路径不认
-    第二个客户端）——好在 ① 先拦住了。Win32 部分一律尽力而为（失败返回
-    False，维持旧行为）。
+    Win32 部分一律尽力而为（失败返回 False，维持旧行为）。
     """
     if sys.platform != "win32":
         return False
@@ -134,6 +136,17 @@ def _ensure_console_for_cli() -> bool:
         _console_log(f"GetConsoleWindow={hwnd}")
         if hwnd:
             _console_log("path=noop（已有控制台）")
+            return False
+        # ③ 无窗口但可能有"无窗口控制台关联"（ConPTY）：CONOUT$ 重开即
+        #    探针——关联在 → 重开成功，输出经 conhost 回 WT；不在 → 落 ④⑤。
+        cp = k32.GetConsoleOutputCP()
+        reopened = True
+        try:
+            _reopen_console_streams(_encoding_for_cp(cp))
+        except Exception:
+            reopened = False
+        if reopened:
+            _console_log(f"path=console-reopen cp={cp}")
             return False
         opened_new = False
         ok = k32.AttachConsole(-1)

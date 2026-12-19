@@ -1,9 +1,9 @@
 """av_scraper.__main__ 的单元测试（入口分发 + CLI 控制台保障）。
 
 Win32 那半（AttachConsole / AllocConsole / CONOUT$ 重开）没法无头覆盖，
-拆开来测：纯逻辑（CP→编码、分发顺序、有控制台 no-op、alloc 停顿）走
-单测；冻结 exe 的真机部分进手工清单（打包 exe 从 cmd 跑 → 输出回同一
-终端、move 能确认、双击仍是 GUI）。
+拆开来测：纯逻辑（CP→编码、分发顺序、流可用 no-op、有控制台 no-op、
+alloc 停顿）走单测；冻结 exe 的真机部分进手工清单（打包 exe 从 cmd 跑
+→ 输出回同一终端、move 能确认、双击仍是 GUI）。
 """
 
 from __future__ import annotations
@@ -85,11 +85,31 @@ def test_encoding_for_cp():
     assert entry._encoding_for_cp(999999) == "mbcs"
 
 
+def test_ensure_console_streams_precedence(monkeypatch):
+    """① std 流可用（从终端起——ConPTY 把管道句柄传给了子进程）：输出
+    原路回终端，Win32 控制台一个不碰。真机背景：WT 里 attach 被拒
+    （lasterr=5）只好 alloc 开新窗口——流闸门赶在 attach 之前拦住。"""
+    kernel32 = ctypes.windll.kernel32
+    calls: list[str] = []
+    monkeypatch.setattr(
+        kernel32, "GetConsoleWindow", lambda: calls.append("gw") or 0)
+    monkeypatch.setattr(
+        kernel32, "AttachConsole", lambda _pid: calls.append("attach") or 0)
+    monkeypatch.setattr(
+        kernel32, "AllocConsole", lambda: calls.append("alloc") or 1)
+    out, err = sys.stdout, sys.stderr
+    assert entry._ensure_console_for_cli() is False
+    assert sys.stdout is out and sys.stderr is err
+    assert calls == []
+
+
 def test_ensure_console_noop_when_console_exists(monkeypatch):
-    """已有控制台（源码跑的正常情形）：GetConsoleWindow 非 0 → no-op，
-    三个流都不碰。"""
+    """② 流丢了但已有控制台窗口（GetConsoleWindow 非 0）：no-op，流
+    不重开。流闸门在前，要把流置 None 才到得了这道。"""
     kernel32 = ctypes.windll.kernel32
     monkeypatch.setattr(kernel32, "GetConsoleWindow", lambda: 12345)
-    out, err, sin = sys.stdout, sys.stderr, sys.stdin
+    monkeypatch.setattr(sys, "stdout", None)
+    monkeypatch.setattr(sys, "stderr", None)
+    sin = sys.stdin
     assert entry._ensure_console_for_cli() is False
-    assert sys.stdout is out and sys.stderr is err and sys.stdin is sin
+    assert sys.stdout is None and sys.stderr is None and sys.stdin is sin

@@ -5,10 +5,17 @@
     python -m av_scraper --help             命令行用法
 
 这样既保住"双击就用"的老路径，又让同一个包能在终端里批量跑。
+
+核心版/完整版是窗口化打包（-w），从 cmd 起时没有控制台、std 流是
+None/lost——所以 CLI 路径先用 `_ensure_console_for_cli()` 保障控制台：
+AttachConsole 挂到父控制台（输出回原始终端），挂不上就 AllocConsole
+开新窗口（退出前按回车留输出）。CLI 版（run_cli.py）是 -c 打包、永远
+有控制台，这套全程 no-op。
 """
 
 from __future__ import annotations
 
+import codecs
 import sys
 from collections.abc import Sequence
 
@@ -48,6 +55,67 @@ def launch_gui() -> None:
     App(config_path()).mainloop()
 
 
+# ---------------------------------------------------------------------------
+# CLI 路径的控制台保障（窗口化 exe 才有意义）
+# ---------------------------------------------------------------------------
+
+def _encoding_for_cp(cp: int) -> str:
+    """控制台输出码表 → Python 编码名（重开 CONOUT$/CONIN$ 用）。"""
+    if cp == 65001:
+        return "utf-8"
+    if cp:
+        try:
+            codecs.lookup(f"cp{cp}")     # cp936 / cp1252 …
+            return f"cp{cp}"
+        except LookupError:
+            pass
+    return "mbcs"                        # 兜底：ANSI 代码页（zh-CN 下就是 gbk）
+
+
+def _reopen_console_streams(encoding: str) -> None:
+    """把三个流重开到 CONOUT$/CONIN$ 上。
+
+    注意别再套一层 TextIOWrapper——open() 给了 encoding 就是文本流，
+    双层包装会让内层收到 bytes 报 TypeError（探针实测过）。
+    """
+    sys.stdin = open("CONIN$", encoding=encoding, errors="replace")
+    sys.stdout = open("CONOUT$", "w", encoding=encoding, errors="replace",
+                      line_buffering=True)
+    sys.stderr = open("CONOUT$", "w", encoding=encoding, errors="replace",
+                      line_buffering=True)
+
+
+def _ensure_console_for_cli() -> bool:
+    """CLI 路径开工前保障控制台；返回 True 表示 AllocConsole 新开了一个。
+
+    窗口化 exe 从 cmd 起时 GetConsoleWindow() 是 0、std 流 None/lost——
+    先 AttachConsole(-1)（ATTACH_PARENT_PROCESS）挂到父控制台：从 cmd /
+    PowerShell 起 → 输出回原始终端、确认提问能打字。挂不上（没有父控制台：
+    快捷方式带参 / 计划任务）→ AllocConsole 开新窗口 + 码表设 65001，
+    调用方退出前按回车留输出（否则窗口随进程消失）。
+
+    已有控制台（源码跑、CLI 版、PowerShell 里）全程 no-op；Win32 部分
+    一律尽力而为（失败返回 False，维持旧行为）。
+    """
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        if k32.GetConsoleWindow():
+            return False
+        opened_new = False
+        if not k32.AttachConsole(-1):
+            if not k32.AllocConsole():
+                return False
+            k32.SetConsoleOutputCP(65001)
+            opened_new = True
+        _reopen_console_streams(_encoding_for_cp(k32.GetConsoleOutputCP()))
+        return opened_new
+    except Exception:
+        return False
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """返回进程退出码：0 成功，非 0 见 cli.py 的 EXIT_* 。"""
     argv = list(sys.argv[1:] if argv is None else argv)
@@ -57,8 +125,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         launch_gui()
         return 0
 
+    # 窗口化 exe + 参数：先保障控制台再交给 CLI——Console 在构造时解析
+    # sys.stdout 和 _is_interactive()，助手必须赶在 cli.run() 之前。
+    opened_new = _ensure_console_for_cli()
     from .cli import run
-    return run(argv)
+    code = run(argv)
+    if opened_new:
+        # AllocConsole 的窗口随进程消失：留一下输出（控制台行缓冲，
+        # 所以"任意键"实际是回车）
+        try:
+            sys.stdout.write("\n按回车键继续…")
+            sys.stdout.flush()
+            sys.stdin.read(1)
+        except Exception:
+            pass
+    return code
 
 
 if __name__ == "__main__":

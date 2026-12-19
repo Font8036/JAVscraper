@@ -381,6 +381,9 @@ JavDB 信息   字幕猫
 
 **扫描**和**移动**可以完全不开界面。爬虫和 Jellyfin NFO 只在图形界面里提供。
 
+**核心版 / 完整版也带命令行**：文件夹里的 exe 带上参数就是命令行模式
+（不带参数照旧启动图形界面），输出回到同一个终端。
+
 CLI 版和界面版**共用同一份配置**：把 `JAVscraper_cli` 文件夹和界面版文件夹放在一起（或让它们指向同一个 `config.json`）即可共享规则和 `log\`。
 
 ```
@@ -390,6 +393,19 @@ JAVscraper_cli\                ← 命令行（只有 exe 和依赖）
 
 > 用 pip 安装的话，把下面的 `JAVscraper_cli.exe` 换成 `av-scraper` 即可。
 > 命令行版没有版本号后缀，方便加进 PATH、反复敲；版本用 `JAVscraper_cli.exe --version` 看。
+
+**核心版 / 完整版的命令行模式**（子命令与 CLI 版完全相同）：
+
+```cmd
+:: 进入核心版文件夹（或把文件夹加进 PATH）
+cd /d D:\Tools\JAVscraper_core_vX.Y.Z_win64
+
+JAVscraper_core_vX.Y.Z_win64.exe scan D:\videos
+JAVscraper_core_vX.Y.Z_win64.exe move results.json -t D:\sorted -y
+```
+
+仍然选 CLI 版的理由是**轻**：包里不带 Tk（解压后约 20 MB，核心版约 31 MB），
+exe 名也没有版本号。
 
 ### 扫描
 

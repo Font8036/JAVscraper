@@ -137,7 +137,10 @@ JAVscraper/
 │   ├── test_plugin_config.py       # 插件配置原子写的单元测试
 │   ├── test_config_form.py         # ConfigForm section 分块 / 分行逻辑的单元测试（不建窗口）
 │   ├── test_jellyfin_progress.py   # Jellyfin 进度文案格式化的单元测试
-│   └── test_code_match.py          # 番号一致判断三级逻辑的单元测试
+│   ├── test_code_match.py          # 番号一致判断三级逻辑的单元测试
+│   ├── test_ask_string.py          # ask_string 输入框（构建层）的单元测试
+│   ├── test_plugin_loader.py       # 插件加载（版本来源）的单元测试
+│   └── test_main.py                # 入口分发 + 控制台保障的单元测试
 │
 └── av_scraper/                     # 主包
     ├── __init__.py                 # __version__
@@ -578,6 +581,32 @@ def log_dir() -> Path: ...
 - **多附件文件支持用 `--multi-attachment` / `--no-multi-attachment` 覆盖配置**（默认跟 `multi_attachment`）；预览摘要同样只多一行「多附件 启用/关闭」。
 - **保留上限复用核心的 `reports.cleanup_old_runs`**：只有走"时间戳运行目录"时才清理（`--flat` 和显式 `--json` 是用户自己指定的位置，不去动）；次数取配置的 `max_scan_history`，可用 `--keep N` 临时覆盖（0 = 不清理）。
 - **跨盘检测与界面同一套判定**：取源/目标"最近的已存在祖先"的 `st_dev` 比较，`skip` 不计；只把数量写进预览摘要（「跨盘移动」一行）并在 stderr 给一条带示例的提醒，确认问句也会带上跨盘数量——命令行没有"取消/继续"的额外弹窗，`--yes` 就是一次确认。
+
+### 入口分发与控制台保障（`__main__.py`）
+
+`run.py` / `run_full.py` / `python -m av_scraper` 都走 `av_scraper.__main__.main()`：
+
+```
+无参数 → DPI 感知 + launch_gui()              （双击 exe / python run.py）
+有参数 → _ensure_console_for_cli() → cli.run(argv)
+```
+
+核心版/完整版是窗口化打包（`-w`），从 cmd 起时 `GetConsoleWindow()` 是 0、
+std 流 None/lost——CLI 路径会在第一次写入就崩（窗口化 exe 还弹 PyInstaller
+错误框）。`_ensure_console_for_cli()` 在交给 `cli.run()` **之前**保障控制台
+（Console 构造时才解析 sys.stdout，顺序不能反）：
+
+- `GetConsoleWindow()` 非 0 → no-op（源码跑、CLI 版、PowerShell）；
+- `AttachConsole(-1)`（ATTACH_PARENT_PROCESS）挂到父控制台 → 输出回原始终端、
+  确认提问能打字（从 cmd / PowerShell 起的正常情形，探针实测）；
+- 挂不上（无父控制台：快捷方式带参 / 计划任务）→ `AllocConsole()` + 码表
+  65001，**退出前按回车留输出**（新窗口随进程消失；控制台行缓冲，实际等的是回车）；
+- attach / alloc 之后按 `GetConsoleOutputCP()` 重开 `CONOUT$`/`CONIN$`
+  （65001→utf-8、936→cp936、未知→mbcs）。**别再套一层 TextIOWrapper**——
+  open() 给了 encoding 就是文本流，双层包装内层收 bytes 报 TypeError（探针实测）。
+
+CLI 版（run_cli.py）是 `-c` 打包、永远有控制台，这套对它是 no-op。
+Win32 部分一律尽力而为：失败返回 False，维持旧行为。
 
 ### texts.py
 
@@ -1073,6 +1102,8 @@ for /d /r plugins %%d in (__pycache__) do @if exist "%%d" rmdir /s /q "%%d" 2>nu
 > **从 v0.5.0 起三个版本统一用 `-D` 目录模式**，不再发单文件 exe：单文件每次启动都要把自身解压到临时目录，行为特征很像恶意程序，更容易被 Windows Defender / SmartScreen 拦下来；多文件目录误判明显更少，启动也更快。代价是必须整个文件夹一起分发。
 >
 > 本地仓库根目录保留同名 `.spec`（gitignore，不进版本库）；`pyinstaller XXX.spec` 与下表命令等价，但**下表命令才是权威**，改参数时两边同步。
+>
+> **ffi.dll 与构建环境**：`_ctypes.pyd` 的导入表指向 `ffi.dll`（MSYS2 无版本名，conda 的 `Library\bin` 里），PyInstaller 的依赖分析**靠 PATH 找它**——Anaconda Prompt（激活了环境）里构建会自动收进 `_internal`；**没激活环境构建会漏**（实测：沙箱里构建漏收，PATH 补上 `Library\bin` 后收到）。漏收的后果是静默的：ctypes 加载失败 → 控制台保障 no-op + DPI 感知失效（两处都在 try/except 里）。拿不准就查 `_internal\ffi.dll`，缺了补 `--add-binary "<环境>\Library\bin\ffi.dll;."`。详见「入口分发与控制台保障」一节。
 
 ### 核心版
 
@@ -1237,11 +1268,12 @@ python test/gen_test_files.py --clean
 - [ ] 命令行与界面共用记录：命令行 `move ... -y` 之后，回界面点「撤回移动」应能把文件还原
 - [ ] 命令行多目录：`JAVscraper_cli.exe scan D:\a D:\a\sub` 应只扫一遍，并在 stderr 提示「……在……里面，已跳过」
 - [ ] 命令行分段命名：`move ... -y --part-naming` 后分段文件应成 `-part1`、`-part2`，附件跟随第一段；`undo` 后原文件名应恢复
+- [ ] 冻结 exe 的 CLI 模式：cmd 里跑 `JAVscraper_core_vX.exe scan D:\videos` → 输出应回同一终端（挂到调用方控制台）；`move` 不加 `-y` 应问一次；双击 exe 仍启动 GUI；`-V` / `--help` 正常
 - [ ] 多附件文件支持：同目录两个同扩展名字幕（如 `ABP-123-zh-CN.srt` + `ABP-123-eng.srt`）移动后应成 `ABP-123.zh-CN.srt` / `ABP-123.eng.srt`，Jellyfin 重扫后两个字幕都在；单字幕不受影响；配置窗口「移动」段应有「多附件文件支持」开关
 
 ### 单元测试
 
-当前 **291 个用例**全绿：
+当前 **299 个用例**全绿：
 
 ```bash
 python -m pytest -q                        # 全部
@@ -1261,6 +1293,8 @@ python -m pytest test/test_scraper.py -q   # 只跑番号提取
 - `test/test_plugin_poll.py`：插件轮询的顺序处理、重入拦截、异常后仍能继续
 - `test/test_cli.py`：真建文件、真移文件的命令行测试；重点是"不动文件的预览"、"非交互必须 `--yes`"、"`--json -` 只吐 JSON"、"输出能用 GBK 编码"
 - `test/test_plugin_config.py`：三个插件配置类的往返读写、覆盖后不留 `.saving` 临时文件、替换失败时旧配置完好
+- `test/test_plugin_loader.py`：插件版本来源（manifest 盖过 tab.py 类属性 / 缺 version 兜底 0.0.0）
+- `test/test_main.py`：入口分发（无参 GUI / 有参 CLI、助手先于 cli.run）、控制台保障（有控制台 no-op、alloc 停顿）、码表→编码
 - `test/conftest.py`：`locker` 夹具用 ctypes 的 `dwShareMode=0` 造**真实的文件占用**，`work_dir` 提供临时目录
 
 用例自带夹具、不依赖 `tmp_path`，所以在写入受限的环境里也能跑（那种环境可再加 `-p no:cacheprovider` 跳过 pytest 缓存）。
